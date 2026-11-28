@@ -28,3 +28,13 @@ it('initializes the golden datadir with native AIO off', function () {
         ->toContain('--initialize-insecure')
         ->toContain('--innodb-use-native-aio=OFF');
 });
+
+it('starts the worker mysqld lean: one small table cache and a small log buffer, performance schema kept', function () {
+    $flags = (fn () => $this->flags())->call(unitMysqldServer());
+
+    expect($flags)
+        ->not->toContain('--performance_schema=OFF')
+        ->toContain('--table_open_cache=400')
+        ->toContain('--table_open_cache_instances=1')
+        ->toContain('--innodb_log_buffer_size=16M');
+});

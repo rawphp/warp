@@ -36,6 +36,8 @@ beforeEach(function () {
         'hash_paths' => [$this->tmp.'/migrations'],
         'snapshot_dir' => $this->tmp.'/snapshots',
         'runtime_dir' => $this->runtimeDir,
+        'max_servers' => 1,
+        'slots_dir' => $this->tmp.'/slots',
         // Inline build "migration" — creates schema exactly like `artisan migrate` would.
         'build_command' => [PHP_BINARY, '-r', implode('', [
             '$p = new PDO("mysql:unix_socket=".getenv("DB_SOCKET").";dbname=".getenv("DB_DATABASE"), "root", "");',
@@ -78,6 +80,27 @@ it('reuses the golden snapshot and boots from clone on the second worker-boot', 
 
     expect(glob($this->tmp.'/snapshots/*', GLOB_ONLYDIR))->toBe($goldenDirs)
         ->and(DB::table('marks')->count())->toBe(1);
+});
+
+it('holds one server slot for the worker through a recycle and gives it back on shutdown', function () {
+    $slotHeld = function (): bool {
+        $probe = fopen($this->tmp.'/slots/slot-0.lock', 'c');
+        $free = flock($probe, LOCK_EX | LOCK_NB);
+        fclose($probe);
+
+        return ! $free;
+    };
+
+    SnapshotDatabaseManager::apply($this->app);
+    expect($slotHeld())->toBeTrue();
+
+    DB::purge('warp_it');
+    SnapshotDatabaseManager::recycle($this->app);
+    expect($slotHeld())->toBeTrue();
+
+    DB::purge('warp_it');
+    SnapshotDatabaseManager::shutdown();
+    expect($slotHeld())->toBeFalse();
 });
 
 it('recycle discards committed writes by re-cloning from golden', function () {

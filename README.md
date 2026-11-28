@@ -245,6 +245,8 @@ Optional config, all under `config('warp.db')`:
 | `snapshot_dir` | `.warp/snapshots` | Golden snapshot cache (env: `WARP_DB_SNAPSHOT_DIR`) |
 | `runtime_dir` | `/tmp/warp-db` | Clone + socket dir — keep it short, sockets live here (env: `WARP_DB_RUNTIME_DIR`) |
 | `mysqld` | auto-discovered | Path to `mysqld` (env: `WARP_DB_MYSQLD`) |
+| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine; extra workers wait for a slot. `0` = no limit (env: `WARP_DB_MAX_SERVERS`) |
+| `slots_dir` | `/tmp/warp-db-slots` | Lock files for `max_servers`; every checkout must share it |
 
 Tests that must **commit** (DDL, multi-connection assertions) can call
 `$this->warpRecycleDatabase()` for a fresh committed state via a sub-second

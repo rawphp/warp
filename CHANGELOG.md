@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- **Machine-wide mysqld budget** — at most `WARP_DB_MAX_SERVERS` worker mysqlds
+  run at once across every checkout on the machine (default: one per CPU core,
+  Pest's own worker count). A worker over the budget prints one line and waits
+  for a slot; slots are flocks under `/tmp/warp-db-slots`, so a crashed worker
+  never keeps one. `0` turns the budget off. Config: `warp.db.max_servers`,
+  `warp.db.slots_dir`.
+
+### Changed
+
+- **Leaner worker mysqld** — workers start with `--table_open_cache=400`,
+  `--table_open_cache_instances=1` and `--innodb_log_buffer_size=16M`. The stock
+  table cache (4000 tables x 16 instances) keeps every open table's parsed
+  triggers; on a schema with 656 triggers one mysqld grew past 1 GB.
+  `performance_schema` stays on because host tests read it.
+
 ## 0.7.2 - 2026-11-08
 
 ### Fixed

@@ -35,6 +35,7 @@ Truthy values for mode flags: `1`, `on`, `true` (see `WarpMode` in source).
 | `WARP_DB_SNAPSHOT_DIR` | Golden snapshot cache directory |
 | `WARP_DB_RUNTIME_DIR` | Clone + socket directory (keep short; default `/tmp/warp-db`) |
 | `WARP_DB_MYSQLD` | Path to `mysqld` if not on `PATH` |
+| `WARP_DB_MAX_SERVERS` | Worker mysqlds allowed at once across the machine (default one per CPU core; `0` = no limit). Workers over it wait |
 | `WARP_STRICT_ROOT` | Any non-empty value other than `0`: hard-fail `warp shard` on timings root mismatch even when relative keys still match |
 
 Diagnostic (development): `WARP_TRACE_BASE_RESOLVE`, `WARP_SENTINEL_BASE_INSTANCES` — optional probes in the warm factory; not required for normal use.
