@@ -105,6 +105,7 @@ final class SnapshotDatabaseManager
             $binaries,
             $cloner,
             $store->datadir($key),
+            ServerSlot::take($config->maxServers, $config->slotsDir),
         );
 
         register_shutdown_function(static function (): void {

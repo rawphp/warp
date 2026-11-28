@@ -20,6 +20,7 @@ Other env:
 | `WARP_DB_SNAPSHOT_DIR` | else `config('warp.db.snapshot_dir')`, else `{app}/.warp/snapshots` |
 | `WARP_DB_RUNTIME_DIR` | else `config('warp.db.runtime_dir')`, else `/tmp/warp-db` |
 | `WARP_DB_MYSQLD` | else `config('warp.db.mysqld')`, else PATH discovery |
+| `WARP_DB_MAX_SERVERS` | else `config('warp.db.max_servers')`, else one per CPU core; `0` = no limit |
 | `WARP_STRICT_ROOT` | Off unless set to a non-empty value other than `0` |
 
 Env overrides for DB paths win over Laravel config when the env var is non-empty (see `SnapshotConfig::fromApplication`).
@@ -80,6 +81,8 @@ Read in `SnapshotConfig::fromApplication`. The package does not ship a Laravel s
 | `snapshot_dir` | `.warp/snapshots` under app base | Golden cache (overridable by `WARP_DB_SNAPSHOT_DIR`) |
 | `runtime_dir` | `/tmp/warp-db` | Clones and sockets (overridable by `WARP_DB_RUNTIME_DIR`) |
 | `mysqld` | auto-discovered | `mysqld` binary (overridable by `WARP_DB_MYSQLD`) |
+| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine (overridable by `WARP_DB_MAX_SERVERS`; `0` = no limit) |
+| `slots_dir` | `/tmp/warp-db-slots` | Lock files behind `max_servers`; shared by every checkout, so leave it alone unless you want separate budgets |
 
 ### Required host wiring for sockets
 
