@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Warm Gate registrations reset per test** — abilities, policies,
+  before/after hooks, string callbacks, the policy guesser and the default
+  denial response a test registers on the boot Gate no longer reach later
+  tests in the same warm process. The default manifest records the Gate's
+  boot registrations once per base application and puts them back before
+  every sandbox.
+
 ## 0.7.3
 
 ### Fixed

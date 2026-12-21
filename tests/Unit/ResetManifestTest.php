@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\Access\Gate as AuthGate;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Application;
@@ -133,6 +135,82 @@ it('rebinds the gate user resolver to the sandbox auth via the default manifest'
     expect($resolved)->toBe($sandboxUser);
 });
 
+it('keeps a separate boot Gate record per base application via the default manifest', function () {
+    $first = $this->createClassicApplication();
+    $first->make(GateContract::class)->define('warp-first-base-ability', fn ($user): bool => true);
+
+    $second = $this->createClassicApplication();
+    $second->make(GateContract::class)->define('warp-second-base-ability', fn ($user): bool => true);
+
+    // First sandbox of each base records that base's boot Gate.
+    ResetManifest::default()->apply(clone $first, $first);
+    ResetManifest::default()->apply(clone $second, $second);
+
+    $first->make(GateContract::class)->define('warp-first-test-ability', fn ($user): bool => true);
+    $second->make(GateContract::class)->define('warp-second-test-ability', fn ($user): bool => true);
+
+    $firstSandbox = clone $first;
+    ResetManifest::default()->apply($firstSandbox, $first);
+    $secondSandbox = clone $second;
+    ResetManifest::default()->apply($secondSandbox, $second);
+
+    $firstGate = $firstSandbox->make(GateContract::class);
+    $secondGate = $secondSandbox->make(GateContract::class);
+
+    expect($firstGate->has('warp-first-base-ability'))->toBeTrue()
+        ->and($firstGate->has('warp-second-base-ability'))->toBeFalse()
+        ->and($firstGate->has('warp-first-test-ability'))->toBeFalse()
+        ->and($secondGate->has('warp-second-base-ability'))->toBeTrue()
+        ->and($secondGate->has('warp-first-base-ability'))->toBeFalse()
+        ->and($secondGate->has('warp-second-test-ability'))->toBeFalse();
+});
+
+it('drops the boot Gate record once its base application is freed', function () {
+    $restore = Closure::bind(
+        static fn (Application $sandbox, Application $base) => self::restoreBootGateRegistrations($sandbox, $base),
+        null,
+        DefaultResetSteps::class,
+    );
+    $records = Closure::bind(
+        static fn (): int => count(self::$bootGateRegistrations ?? []),
+        null,
+        DefaultResetSteps::class,
+    );
+
+    gc_collect_cycles();
+    $before = $records();
+
+    // A bare base that only this closure holds, so it can die when the closure returns.
+    (function () use ($restore, $records, $before): void {
+        $previous = Container::getInstance();
+        $base = new Application(dirname(__DIR__, 2));
+        Container::setInstance($previous);
+        $base->instance(GateContract::class, new AuthGate($base, fn () => null));
+
+        $restore(clone $base, $base);
+
+        expect($records())->toBe($before + 1);
+    })();
+
+    gc_collect_cycles();
+
+    // A record keyed by object id instead of weakly would outlive the base and
+    // could be restored onto a later base that reuses the id.
+    expect($records())->toBe($before);
+});
+
+it('leaves an unresolved Gate unresolved via the default manifest', function () {
+    $base = $this->createClassicApplication();
+
+    expect($base->resolved(GateContract::class))->toBeFalse();
+
+    $sandbox = clone $base;
+    ResetManifest::default()->apply($sandbox, $base);
+
+    expect($sandbox->resolved(GateContract::class))->toBeFalse()
+        ->and($base->resolved(GateContract::class))->toBeFalse();
+});
+
 it('rebinds the paginator current-page resolver to the sandbox request via the default manifest', function () {
     $base = $this->createClassicApplication();
     // PaginationServiceProvider registers the resolvers against the base app at
@@ -154,6 +232,7 @@ it('exposes default reset steps as void methods, not Closure factories', functio
 
     $stepMethods = [
         'rebindGateUserResolver',
+        'restoreBootGateRegistrations',
         'rebindPaginationState',
         'clearConsoleArtisanCache',
         'repointMailManager',
