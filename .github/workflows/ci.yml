@@ -41,3 +41,40 @@ jobs:
 
       - name: Run tests
         run: ./vendor/bin/pest
+
+  # composer.json still allows PHPUnit 11 and 12, but the lock installs 13.
+  # These lanes move the toolchain back to each older line and run the suite
+  # on it. ComposerConstraintTest is left out because it checks the lock this
+  # job rewrites on purpose.
+  legacy-phpunit:
+    name: tests (PHPUnit ${{ matrix.phpunit }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phpunit: '11'
+            pest: '^3.8'
+          - phpunit: '12'
+            pest: '^4.7'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+
+      - name: Install the PHPUnit ${{ matrix.phpunit }} toolchain
+        run: |
+          composer require --dev "pestphp/pest:${{ matrix.pest }}" --no-update --no-interaction
+          composer update --with-all-dependencies --prefer-dist --no-interaction --no-progress pestphp/pest phpunit/phpunit phpunit/php-file-iterator
+
+      - name: Check the installed PHPUnit line
+        run: |
+          composer show phpunit/phpunit | grep -E '^versions : \* ${{ matrix.phpunit }}\.'
+
+      - name: Run tests
+        run: ./vendor/bin/pest --exclude-filter=ComposerConstraintTest
