@@ -102,8 +102,10 @@ it('reports the underlying fopen warning when the lock file cannot be opened', f
 
     expect($thrown)->toBeInstanceOf(RuntimeException::class)
         ->and($thrown?->getMessage())->toContain('[warp] cannot open file lock at '.$lockFile)
-        ->and($thrown?->getMessage())->toContain('fopen('.$lockFile.')')
-        ->and($thrown?->getMessage())->toContain('No such file or directory')
+        // PHP 8.6 dropped the path from the warning: `fopen(): ...`, where 8.4 and 8.5 say `fopen(<path>): ...`.
+        ->and($thrown?->getMessage())->toMatch(
+            '/: fopen\((?:'.preg_quote($lockFile, '/').')?\): Failed to open stream: No such file or directory$/'
+        )
         ->and($called)->toBeFalse();
 });
 

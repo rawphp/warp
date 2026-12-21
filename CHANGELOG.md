@@ -20,6 +20,24 @@
   tests in the same warm process. The default manifest records the Gate's
   boot registrations once per base application and puts them back before
   every sandbox.
+- **Timing capture on Pest 3** — per-test timings are attributed to their
+  test file under Pest 3, which keeps the file path in a private
+  static `$__filename` where Pest 4 and 5 keep a public one. Before, every
+  Pest 3 test came back unattributed and the timings artifact was empty.
+
+### Changed
+
+- **PHP 8.6, PHPUnit 13 and Pest 5** — Warp runs on PHP 8.4, 8.5 and 8.6,
+  and now accepts `phpunit/phpunit` `^11.1 || ^12.0 || ^13.0` and
+  `phpunit/php-file-iterator` `^5.0 || ^6.0 || ^7.0`. No PHPUnit version is
+  dropped. Warp's own suite runs on Pest 5 (`pestphp/pest ^5.4`), and CI
+  tests PHP 8.4, 8.5 and 8.6, plus PHPUnit 11 (Pest 3) and PHPUnit 12
+  (Pest 4) lanes on PHP 8.4. Shard discovery handles php-file-iterator
+  7.0.1's new `Iterator`/`ExcludeIterator` constructors and PHPUnit 13's
+  XML configuration `Loader`. Warm sandboxes keep Laravel's parallel-testing
+  callbacks (cache prefix, compiled-view path, test database) on
+  orchestra/testbench-core 11.8+, which resolves `ParallelTesting` through
+  its facade before the service provider binds it.
 
 ## 0.7.3
 

@@ -11,6 +11,12 @@ final class WarpResolverPestFixture
     public static string $__filename = '';
 }
 
+/** Mimics a Pest 3 test class, which keeps its source path in a private static. */
+final class WarpResolverPest3Fixture
+{
+    private static string $__filename = '';
+}
+
 final class WarpResolverPrivateFilenameFixture
 {
     private string $__filename;
@@ -117,6 +123,15 @@ it('prefers the pest-generated filename over the eval\'d report', function () {
     $reported = "/proj/vendor/pestphp/pest/src/Factories/TestCaseFactory.php(175) : eval()'d code";
 
     expect(TestFileResolver::resolve(WarpResolverPestFixture::class, $reported, $this->root))
+        ->toBe('tests/Feature/ExampleTest.php');
+});
+
+it('reads the filename pest 3 keeps in a private static', function () {
+    $path = $this->root.'/tests/Feature/ExampleTest.php';
+    (static fn () => self::$__filename = $path)->bindTo(null, WarpResolverPest3Fixture::class)();
+    $reported = "/proj/vendor/pestphp/pest/src/Factories/TestCaseFactory.php(170) : eval()'d code";
+
+    expect(TestFileResolver::resolve(WarpResolverPest3Fixture::class, $reported, $this->root))
         ->toBe('tests/Feature/ExampleTest.php');
 });
 

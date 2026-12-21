@@ -9,6 +9,7 @@ use Illuminate\Foundation\Application;
 use RawPHP\Warp\Sentinel\HermeticitySentinel;
 use RawPHP\Warp\Sentinel\LeakReport;
 use RawPHP\Warp\Warm\BootSnapshot;
+use RawPHP\Warp\Warm\DefaultResetSteps;
 use RawPHP\Warp\Warm\SandboxBuilder;
 use RawPHP\Warp\Warm\WarmBootProbes;
 use RawPHP\Warp\Warm\WarmSession;
@@ -57,6 +58,8 @@ final class WarmApplicationFactory
     private static function bootBase(Closure $createClassicApplication): WarmSession
     {
         $base = $createClassicApplication();
+
+        DefaultResetSteps::adoptFacadeParallelTesting($base);
 
         // Resolve the DB manager into the base so every sandbox shares the
         // same manager (and therefore the same PDO connections): this keeps

@@ -5,7 +5,7 @@ How **rawphp/warp** versions, ships, and shows up on Packagist.
 ## Ship path (source of truth)
 
 ```
-PR / push to main → ci.yml (pint + pest on PHP 8.4/8.5)
+PR / push to main → ci.yml (pint + pest on PHP 8.4/8.5/8.6; pest on PHPUnit 11 and 12)
 main tip (pushed) → CHANGELOG.md section → scripts/release.sh (local gates)
   → annotated v* tag → tag-only push → Packagist (GitHub tag) [optional GitHub Release]
 ```
@@ -123,7 +123,7 @@ Full Pest is the default ship gate. Skipping is exceptional:
 
 | Workflow | Trigger | What runs |
 | --- | --- | --- |
-| **`ci.yml`** | `pull_request` + `push` to **`main`** | PHP 8.4 + 8.5: composer validate, install, pint `--test`, pest. **No publish.** |
+| **`ci.yml`** | `pull_request` + `push` to **`main`** | PHP 8.4 + 8.5 + 8.6: composer validate, install, pint `--test`, pest. Plus two PHP 8.4 lanes that move the toolchain to PHPUnit 11 (Pest 3) and PHPUnit 12 (Pest 4) and run pest. **No publish.** |
 
 Remote CI is active on every PR and push to main. **Tagging assumes a green CI** on the main tip you are shipping.
 
