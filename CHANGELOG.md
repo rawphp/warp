@@ -27,11 +27,15 @@
 
 - **Worker mysqld memory** — the throwaway worker and golden-build mysqld now
   start with `--table_open_cache=200`, `--table_definition_cache=400`,
-  `--performance_schema=OFF`, `--innodb_buffer_pool_size=32M`,
-  `--innodb_log_buffer_size=8M` and `--temptable_max_ram=64M`, so each holds a
-  few hundred MB instead of MySQL 8.4's production defaults. Trigger-heavy
-  schemas no longer grow each worker to 1–4 GB, since every cached open table
-  keeps its own parsed copy of its triggers.
+  `--innodb_buffer_pool_size=32M`, `--innodb_log_buffer_size=8M` and
+  `--temptable_max_ram=64M`, so each holds a few hundred MB instead of MySQL
+  8.4's production defaults. Trigger-heavy schemas no longer grow each worker
+  to 1–4 GB, since every cached open table keeps its own parsed copy of its
+  triggers. `performance_schema` stays on, because host tests read it (for
+  example `performance_schema.data_locks`); its own buffers are trimmed with
+  `--performance_schema_digests_size=1000` and a zero size for the four
+  `performance_schema_events_*_history_long_size` buffers, whose consumers are
+  off by default.
 
 ## 0.7.2 - 2026-11-08
 

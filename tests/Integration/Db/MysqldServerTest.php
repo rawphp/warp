@@ -105,7 +105,12 @@ it('starts with memory caps sized for a throwaway worker, not production default
     $vars = $pdo->query(
         'SELECT @@table_open_cache AS table_open_cache, @@table_definition_cache AS table_definition_cache,'
         .' @@performance_schema AS performance_schema, @@innodb_buffer_pool_size AS innodb_buffer_pool_size,'
-        .' @@innodb_log_buffer_size AS innodb_log_buffer_size, @@temptable_max_ram AS temptable_max_ram',
+        .' @@innodb_log_buffer_size AS innodb_log_buffer_size, @@temptable_max_ram AS temptable_max_ram,'
+        .' @@performance_schema_digests_size AS ps_digests,'
+        .' @@performance_schema_events_statements_history_long_size AS ps_statements_long,'
+        .' @@performance_schema_events_stages_history_long_size AS ps_stages_long,'
+        .' @@performance_schema_events_waits_history_long_size AS ps_waits_long,'
+        .' @@performance_schema_events_transactions_history_long_size AS ps_transactions_long',
     )->fetch(PDO::FETCH_ASSOC);
 
     expect((int) $vars['table_open_cache'])->toBe(200)
@@ -113,7 +118,12 @@ it('starts with memory caps sized for a throwaway worker, not production default
         ->and((int) $vars['performance_schema'])->toBe(1)
         ->and((int) $vars['innodb_buffer_pool_size'])->toBe(32 * 1024 * 1024)
         ->and((int) $vars['innodb_log_buffer_size'])->toBe(8 * 1024 * 1024)
-        ->and((int) $vars['temptable_max_ram'])->toBe(64 * 1024 * 1024);
+        ->and((int) $vars['temptable_max_ram'])->toBe(64 * 1024 * 1024)
+        ->and((int) $vars['ps_digests'])->toBe(1000)
+        ->and((int) $vars['ps_statements_long'])->toBe(0)
+        ->and((int) $vars['ps_stages_long'])->toBe(0)
+        ->and((int) $vars['ps_waits_long'])->toBe(0)
+        ->and((int) $vars['ps_transactions_long'])->toBe(0);
 });
 
 it('reports the row locks a transaction holds in performance_schema.data_locks', function () {
@@ -202,7 +212,8 @@ it('holds under 400 MB with many trigger-heavy tables open across connections', 
         }
     }
 
-    // performance_schema is OFF, so sys.memory_* has nothing to read: measure RSS.
+    // Measure RSS, not sys.memory_*: the ceiling covers the whole process,
+    // performance_schema's own buffers (it stays on) included.
     $pid = (int) trim((string) file_get_contents($this->tmp.'/datadir/warp-mysqld.pid'));
     $rssKb = (int) trim((string) shell_exec('ps -o rss= -p '.$pid));
 
