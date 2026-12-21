@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-21
+
 ### Added
 
 - **Machine-wide mysqld budget** — at most `WARP_DB_MAX_SERVERS` worker mysqlds
