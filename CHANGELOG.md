@@ -11,6 +11,18 @@
   boot registrations once per base application and puts them back before
   every sandbox.
 
+## 0.7.3
+
+### Fixed
+
+- **Worker mysqld memory** — the throwaway worker and golden-build mysqld now
+  start with `--table_open_cache=200`, `--table_definition_cache=400`,
+  `--performance_schema=OFF`, `--innodb_buffer_pool_size=32M`,
+  `--innodb_log_buffer_size=8M` and `--temptable_max_ram=64M`, so each holds a
+  few hundred MB instead of MySQL 8.4's production defaults. Trigger-heavy
+  schemas no longer grow each worker to 1–4 GB, since every cached open table
+  keeps its own parsed copy of its triggers.
+
 ## 0.7.2 - 2026-11-08
 
 ### Fixed
