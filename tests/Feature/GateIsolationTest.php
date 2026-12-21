@@ -7,6 +7,8 @@ use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Gate;
 use RawPHP\Warp\Support\ObjectAccess;
+use RawPHP\Warp\Tests\Fixtures\BootGateModel;
+use RawPHP\Warp\Tests\Fixtures\BootGatePolicy;
 use RawPHP\Warp\Tests\Fixtures\BootGateServiceProvider;
 use RawPHP\Warp\WarmApplicationFactory;
 
@@ -112,6 +114,20 @@ it('starts the next sandbox with only the Gate registrations the providers left 
         ->and(Gate::getPolicyFor(WarpGateProbeModel::class))->toBeNull();
 
     // What the providers registered at boot is still there and still answers.
-    expect(Gate::has(BootGateServiceProvider::ABILITY))->toBeTrue()
-        ->and(Gate::forUser(new User)->allows(BootGateServiceProvider::ABILITY))->toBeTrue();
+    // Positive checks per kind: a restore that only emptied the Gate would
+    // pass every "not present" check above, but fails these.
+    $boot = BootGateServiceProvider::$registered;
+
+    expect($boot)->not->toBeNull('BootGateServiceProvider must have booted the warm base')
+        ->and(Gate::has(BootGateServiceProvider::ABILITY))->toBeTrue()
+        ->and(Gate::forUser(new User)->allows(BootGateServiceProvider::ABILITY))->toBeTrue()
+        ->and($state['abilities'])->toHaveKey(BootGateServiceProvider::STRING_ABILITY)
+        ->and($state['stringCallbacks'])->toHaveKey(BootGateServiceProvider::STRING_ABILITY)
+        ->and(Gate::forUser(new User)->allows(BootGateServiceProvider::STRING_ABILITY))->toBeTrue()
+        ->and($state['policies'])->toHaveKey(BootGateModel::class)
+        ->and(Gate::getPolicyFor(BootGateModel::class))->toBeInstanceOf(BootGatePolicy::class)
+        ->and($state['beforeCallbacks'])->toContain($boot['before'])
+        ->and($state['afterCallbacks'])->toContain($boot['after'])
+        ->and($state['guessPolicyNamesUsingCallback'])->toBe($boot['guesser'])
+        ->and($state['defaultDenialResponse'])->toBe($boot['denial']);
 });
