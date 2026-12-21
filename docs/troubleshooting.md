@@ -86,6 +86,12 @@ on the connection Warp rewires. Do not hardcode a host socket path for that conn
 
 **Fix:** Use Warp **≥ 0.3.1** (raises ephemeral `max_connections`). Recycle connections in tests if you open many without closing.
 
+### Test mysqld uses GBs of memory
+
+**Cause:** Older Warp versions started each throwaway worker mysqld with MySQL 8.4's production memory defaults. Each cached open table keeps its own parsed copy of its triggers, so a schema with many triggered tables grows every worker to 1–4 GB, and `--parallel` runs one worker per core.
+
+**Fix:** Use Warp **≥ 0.7.3**. It starts each worker mysqld with `--table_open_cache=200`, `--table_definition_cache=400`, `--performance_schema=OFF`, `--innodb_buffer_pool_size=32M`, `--innodb_log_buffer_size=8M` and `--temptable_max_ram=64M`. With `performance_schema` off, `sys.memory_*` reads nothing; measure a worker by the RSS of the pid in its datadir's `warp-mysqld.pid`.
+
 ### Snapshot rebuilds every run / never hits cache
 
 **Cause:** `hash_paths` content changed (migrations/seeders), or snapshot dir not persisted between CI jobs.
