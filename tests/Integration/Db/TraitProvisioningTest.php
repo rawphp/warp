@@ -58,6 +58,7 @@ it('provisions through createApplication when WARP_DB is on, and recycles', func
         'hash_paths' => [$this->tmp.'/migrations'],
         'snapshot_dir' => $this->tmp.'/snapshots',
         'runtime_dir' => '/tmp/warp-trait-it',
+        'max_servers' => 0, // never wait on the machine's real test runs
         'build_command' => [PHP_BINARY, '-r', implode('', [
             '$p = new PDO("mysql:unix_socket=".getenv("DB_SOCKET").";dbname=".getenv("DB_DATABASE"), "root", "");',
             '$p->exec("CREATE TABLE marks (id INT PRIMARY KEY)");',

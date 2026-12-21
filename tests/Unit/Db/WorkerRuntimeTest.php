@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use RawPHP\Warp\Db\CopyOnWriteCloner;
 use RawPHP\Warp\Db\MysqlBinaries;
+use RawPHP\Warp\Db\ServerSlot;
 use RawPHP\Warp\Db\WorkerRuntime;
 use RawPHP\Warp\Support\Dirs;
 
@@ -77,4 +78,18 @@ it('rethrows the original start failure when the cleanup itself fails', function
 
     expect($thrown)->toBeInstanceOf(RuntimeException::class)
         ->and($thrown->getMessage())->toContain('mysqld exited during startup');
+});
+
+it('gives its server slot back when mysqld cannot start', function () {
+    $slots = $this->tmp.'/slots';
+    $slot = ServerSlot::take(1, $slots);
+
+    try {
+        WorkerRuntime::provision($this->runtimeDir, $this->binaries, new CopyOnWriteCloner, $this->golden, $slot);
+    } catch (RuntimeException) {
+    }
+
+    $probe = fopen($slots.'/slot-0.lock', 'c');
+    expect(flock($probe, LOCK_EX | LOCK_NB))->toBeTrue();
+    fclose($probe);
 });
