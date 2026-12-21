@@ -35,7 +35,9 @@
   example `performance_schema.data_locks`); its own buffers are trimmed with
   `--performance_schema_digests_size=1000` and a zero size for the four
   `performance_schema_events_*_history_long_size` buffers, whose consumers are
-  off by default.
+  off by default. So the four `events_*_history_long` tables stay empty even
+  when a host enables their consumers at runtime, and the statement digest
+  summary holds at most 1000 rows per worker.
 
 ## 0.7.2 - 2026-11-08
 

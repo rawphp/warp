@@ -138,7 +138,7 @@ final class MysqldServer
             '--performance_schema_events_statements_history_long_size=0',   // performance_schema's own memory: the *_history_long
             '--performance_schema_events_stages_history_long_size=0',       // consumers are off by default, yet their buffers are
             '--performance_schema_events_waits_history_long_size=0',        // allocated up front (tens of MB per worker)
-            '--performance_schema_events_transactions_history_long_size=0',
+            '--performance_schema_events_transactions_history_long_size=0', // so those four tables stay empty even if a host enables their consumers
             '--performance_schema_digests_size=1000',                       // digest summary rows: 1000 fits a test suite, the autosized 10000 costs ~50 MB
             '--innodb_buffer_pool_size=32M',        // test datasets are tiny; the 128M default is per worker, times every parallel worker
             '--innodb_log_buffer_size=8M',          // the 64M default is sized for big production transactions
