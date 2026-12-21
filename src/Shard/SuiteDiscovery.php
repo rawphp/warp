@@ -6,6 +6,7 @@ namespace RawPHP\Warp\Shard;
 
 use const PHP_VERSION;
 
+use PHPUnit\Event\Facade as EventFacade;
 use PHPUnit\TextUI\XmlConfiguration\Loader;
 use RawPHP\Warp\Support\Paths;
 use RuntimeException;
@@ -37,7 +38,10 @@ final class SuiteDiscovery
         }
 
         try {
-            $loaded = (new Loader)->load($configurationPath);
+            // PHPUnit 13's Loader takes the event emitter it reports
+            // configuration deprecations to; 11 and 12 have no constructor
+            // and ignore the argument.
+            $loaded = (new Loader(EventFacade::emitter()))->load($configurationPath);
         } catch (Throwable $exception) {
             throw new RuntimeException('[warp] cannot load phpunit configuration: '.$exception->getMessage(), previous: $exception);
         }
