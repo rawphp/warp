@@ -131,8 +131,8 @@ it('reports the row locks a transaction holds in performance_schema.data_locks',
     $this->server->start();
     $this->server->createDatabase('warp_locks');
 
-    // Host tests read performance_schema (people-hub's audit owner tests assert
-    // the rows an update share-locks), so a worker mysqld must keep it on.
+    // Host tests read performance_schema (for example, they assert row locks
+    // through performance_schema.data_locks), so a worker mysqld must keep it on.
     $pdo = new PDO(
         'mysql:unix_socket='.$this->socket.';dbname=warp_locks',
         'root',
