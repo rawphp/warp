@@ -104,3 +104,13 @@ it('runs the CI test matrix on PHP 8.4, 8.5 and 8.6', function () {
 
     expect($versions)->toBe(['8.4', '8.5', '8.6']);
 });
+
+it('runs the suite on the PHPUnit 11 and 12 lines composer.json still allows', function () {
+    $workflow = (string) file_get_contents(dirname(__DIR__, 2).'/.github/workflows/ci.yml');
+
+    expect($workflow)
+        ->toMatch("/^\\s*- phpunit: '11'\\s*\\n\\s*pest: '\\^3\\.8'\\s*$/m")
+        ->toMatch("/^\\s*- phpunit: '12'\\s*\\n\\s*pest: '\\^4\\.7'\\s*$/m")
+        ->toContain('composer require --dev "pestphp/pest:${{ matrix.pest }}" --no-update')
+        ->toContain('./vendor/bin/pest --exclude-filter=ComposerConstraintTest');
+});
