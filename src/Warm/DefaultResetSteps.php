@@ -15,6 +15,7 @@ use Illuminate\Pagination\PaginationState;
 use Illuminate\Testing\ParallelTestingServiceProvider;
 use RawPHP\Warp\ResetManifest;
 use RawPHP\Warp\Support\ObjectAccess;
+use WeakMap;
 
 /**
  * Named default sandbox reset steps. Owns construction of the fully
@@ -29,6 +30,15 @@ use RawPHP\Warp\Support\ObjectAccess;
  */
 final class DefaultResetSteps
 {
+    /**
+     * Boot-time Gate registrations per warm base application, recorded by
+     * {@see restoreBootGateRegistrations()}. Weak keys: each base keeps its
+     * own record and the record dies with its base.
+     *
+     * @var WeakMap<Application, array<string, mixed>>|null
+     */
+    private static ?WeakMap $bootGateRegistrations = null;
+
     /**
      * Build a fully registered default manifest. Defaults depend on the DSL;
      * the DSL does not own Laravel-default registration.
@@ -59,6 +69,7 @@ final class DefaultResetSteps
             // Per-test state on shared singletons.
             ->flush('auth', 'forgetGuards')
             ->add(self::rebindGateUserResolver(...))
+            ->add(self::restoreBootGateRegistrations(...))
             ->add(self::rebindPaginationState(...))
             ->add(self::clearConsoleArtisanCache(...))
             ->add(self::repointMailManager(...))
@@ -90,6 +101,52 @@ final class DefaultResetSteps
 
         ObjectAccess::write($gate, function () use ($sandbox): void {
             $this->userResolver = fn () => call_user_func($sandbox['auth']->userResolver());
+        });
+    }
+
+    /**
+     * The Gate resolved at boot is one object shared by every sandbox, and
+     * the repoint above keeps everything tests registered on it. A
+     * Gate::define/policy/before/after (or a policy guesser or default
+     * denial response) added by one test runs for every later test in the
+     * worker — a Gate::after(fn (User $user) ...) hook from one test throws
+     * a TypeError in a later test checking a non-User subject, so CI passes
+     * or fails depending on which tests share a worker. Record the Gate's
+     * registrations from the first sandbox of each base, as the providers
+     * left them at boot, and put them back before every later test, the
+     * way a cold boot would.
+     */
+    private static function restoreBootGateRegistrations(Application $sandbox, Application $base): void
+    {
+        if (! $sandbox->resolved(Gate::class)) {
+            return;
+        }
+
+        $gate = $sandbox->make(Gate::class);
+        $records = self::$bootGateRegistrations ??= new WeakMap;
+
+        if (! isset($records[$base])) {
+            $records[$base] = ObjectAccess::read($gate, fn (): array => [
+                'abilities' => $this->abilities,
+                'policies' => $this->policies,
+                'beforeCallbacks' => $this->beforeCallbacks,
+                'afterCallbacks' => $this->afterCallbacks,
+                'stringCallbacks' => $this->stringCallbacks,
+                'defaultDenialResponse' => $this->defaultDenialResponse,
+                'guessPolicyNamesUsingCallback' => $this->guessPolicyNamesUsingCallback,
+            ]);
+        }
+
+        $boot = $records[$base];
+
+        ObjectAccess::write($gate, function () use ($boot): void {
+            $this->abilities = $boot['abilities'];
+            $this->policies = $boot['policies'];
+            $this->beforeCallbacks = $boot['beforeCallbacks'];
+            $this->afterCallbacks = $boot['afterCallbacks'];
+            $this->stringCallbacks = $boot['stringCallbacks'];
+            $this->defaultDenialResponse = $boot['defaultDenialResponse'];
+            $this->guessPolicyNamesUsingCallback = $boot['guessPolicyNamesUsingCallback'];
         });
     }
 
