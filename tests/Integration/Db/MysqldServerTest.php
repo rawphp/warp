@@ -103,13 +103,16 @@ it('starts with memory caps sized for a throwaway worker, not production default
 
     $pdo = new PDO('mysql:unix_socket='.$this->socket, 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $vars = $pdo->query(
-        'SELECT @@table_open_cache AS table_open_cache, @@performance_schema AS performance_schema,'
-        .' @@innodb_buffer_pool_size AS innodb_buffer_pool_size, @@temptable_max_ram AS temptable_max_ram',
+        'SELECT @@table_open_cache AS table_open_cache, @@table_definition_cache AS table_definition_cache,'
+        .' @@performance_schema AS performance_schema, @@innodb_buffer_pool_size AS innodb_buffer_pool_size,'
+        .' @@innodb_log_buffer_size AS innodb_log_buffer_size, @@temptable_max_ram AS temptable_max_ram',
     )->fetch(PDO::FETCH_ASSOC);
 
     expect((int) $vars['table_open_cache'])->toBe(200)
+        ->and((int) $vars['table_definition_cache'])->toBe(400)
         ->and((int) $vars['performance_schema'])->toBe(0)
         ->and((int) $vars['innodb_buffer_pool_size'])->toBe(32 * 1024 * 1024)
+        ->and((int) $vars['innodb_log_buffer_size'])->toBe(8 * 1024 * 1024)
         ->and((int) $vars['temptable_max_ram'])->toBe(64 * 1024 * 1024);
 });
 
@@ -125,9 +128,10 @@ it('holds under 400 MB with many trigger-heavy tables open across connections', 
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
     );
 
-    // Each cached open table keeps its own parsed copy of its triggers
-    // (sp_head::main_mem_root), so this is the shape that blew a people-hub
-    // worker past 1 GB: many tables, audit triggers with long bodies.
+    // An overall RSS ceiling on the shape that grows a worker: many tables with
+    // long audit triggers, each cached open table holding its own parsed copy
+    // (sp_head::main_mem_root). 50 tables fit under either open-table cache size;
+    // the table_open_cache bound itself is pinned by the read-back test above.
     $body = static function (string $tag): string {
         $statements = '';
 
