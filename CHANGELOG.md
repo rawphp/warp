@@ -7,18 +7,22 @@
 - **Machine-wide mysqld budget** — at most `WARP_DB_MAX_SERVERS` worker mysqlds
   run at once across every checkout on the machine (default: one per CPU core,
   Pest's own worker count; no limit if `fidry/cpu-core-counter` is missing or
-  can't count). A worker over the budget prints one line and waits
-  for a slot; slots are close-on-exec flocks under `/tmp/warp-db-slots`, so a
-  crashed worker never keeps one, even when its mysqld outlives it. `0` turns the budget off. Config: `warp.db.max_servers`,
-  `warp.db.slots_dir`.
+  can't count). A worker over the budget prints one line and waits for a slot;
+  slots are close-on-exec flocks under `/tmp/warp-db-slots`, so a crashed
+  worker never keeps one, even when its mysqld outlives it. `0` turns the
+  budget off. Config: `warp.db.max_servers`, `warp.db.slots_dir`.
 
-### Changed
+## 0.7.3
 
-- **Leaner worker mysqld** — workers start with `--table_open_cache=400`,
-  `--table_open_cache_instances=1` and `--innodb_log_buffer_size=16M`. The stock
-  table cache (4000 open tables, split into 16 instances that each open their
-  own copy of a table) keeps every open table's parsed triggers; on a schema with 656 triggers one mysqld grew past 1 GB.
-  `performance_schema` stays on because host tests read it.
+### Fixed
+
+- **Worker mysqld memory** — the throwaway worker and golden-build mysqld now
+  start with `--table_open_cache=200`, `--table_definition_cache=400`,
+  `--performance_schema=OFF`, `--innodb_buffer_pool_size=32M`,
+  `--innodb_log_buffer_size=8M` and `--temptable_max_ram=64M`, so each holds a
+  few hundred MB instead of MySQL 8.4's production defaults. Trigger-heavy
+  schemas no longer grow each worker to 1–4 GB, since every cached open table
+  keeps its own parsed copy of its triggers.
 
 ## 0.7.2 - 2026-11-08
 

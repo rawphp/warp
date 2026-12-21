@@ -315,7 +315,6 @@ it('emits one stderr warning when unattributed tests are flushed', function () {
         $collector->finished('t::two', null, 3.0);
         $store = new TimingStore($dir);
         $flush = new ReflectionMethod(TimingExtension::class, 'flush');
-        $flush->setAccessible(true);
         $flush->invoke(null, $collector, $store);
         $flush->invoke(null, $collector, $store);
         PHP);
@@ -331,7 +330,6 @@ it('does not warn when all flushed tests were attributed', function () {
         $collector->finished('t::one', 'tests/OneTest.php', 2.0);
         $store = new TimingStore($dir);
         $flush = new ReflectionMethod(TimingExtension::class, 'flush');
-        $flush->setAccessible(true);
         $flush->invoke(null, $collector, $store);
         PHP);
 
