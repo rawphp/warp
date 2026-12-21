@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\Access\Gate as AuthGate;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Access\Gate as GateContract;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Application;
@@ -161,6 +163,40 @@ it('keeps a separate boot Gate record per base application via the default manif
         ->and($secondGate->has('warp-second-base-ability'))->toBeTrue()
         ->and($secondGate->has('warp-first-base-ability'))->toBeFalse()
         ->and($secondGate->has('warp-second-test-ability'))->toBeFalse();
+});
+
+it('drops the boot Gate record once its base application is freed', function () {
+    $restore = Closure::bind(
+        static fn (Application $sandbox, Application $base) => self::restoreBootGateRegistrations($sandbox, $base),
+        null,
+        DefaultResetSteps::class,
+    );
+    $records = Closure::bind(
+        static fn (): int => count(self::$bootGateRegistrations ?? []),
+        null,
+        DefaultResetSteps::class,
+    );
+
+    gc_collect_cycles();
+    $before = $records();
+
+    // A bare base that only this closure holds, so it can die when the closure returns.
+    (function () use ($restore, $records, $before): void {
+        $previous = Container::getInstance();
+        $base = new Application(dirname(__DIR__, 2));
+        Container::setInstance($previous);
+        $base->instance(GateContract::class, new AuthGate($base, fn () => null));
+
+        $restore(clone $base, $base);
+
+        expect($records())->toBe($before + 1);
+    })();
+
+    gc_collect_cycles();
+
+    // A record keyed by object id instead of weakly would outlive the base and
+    // could be restored onto a later base that reuses the id.
+    expect($records())->toBe($before);
 });
 
 it('leaves an unresolved Gate unresolved via the default manifest', function () {
