@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **Machine-wide mysqld budget** — at most `WARP_DB_MAX_SERVERS` worker mysqlds
+  run at once across every checkout on the machine (default: one per CPU core,
+  Pest's own worker count; no limit if `fidry/cpu-core-counter` is missing or
+  can't count). A worker over the budget prints one line and waits for a slot;
+  slots are close-on-exec flocks under `/tmp/warp-db-slots`, so a crashed
+  worker never keeps one, even when its mysqld outlives it. `0` turns the
+  budget off. Config: `warp.db.max_servers`, `warp.db.slots_dir`.
+
 ### Fixed
 
 - **Warm Gate registrations reset per test** — abilities, policies,

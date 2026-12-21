@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RawPHP\Warp\Db;
 
+use Fidry\CpuCoreCounter\CpuCoreCounter;
 use Illuminate\Foundation\Application;
 use RuntimeException;
 
@@ -27,6 +28,8 @@ final class SnapshotConfig
         public readonly string $runtimeDir,
         public readonly string $appBasePath,
         public readonly ?string $mysqldBinary,
+        public readonly int $maxServers,
+        public readonly string $slotsDir,
     ) {}
 
     public static function fromApplication(Application $app): self
@@ -67,6 +70,43 @@ final class SnapshotConfig
                 ?? '/tmp/warp-db',
             appBasePath: $base,
             mysqldBinary: (getenv('WARP_DB_MYSQLD') ?: null) ?? $config->get('warp.db.mysqld'),
+            maxServers: self::maxServers($config->get('warp.db.max_servers')),
+            slotsDir: $config->get('warp.db.slots_dir') ?? '/tmp/warp-db-slots',
         );
+    }
+
+    /**
+     * Worker mysqlds allowed at once across the machine: WARP_DB_MAX_SERVERS, else
+     * warp.db.max_servers, else one per CPU core (Pest's default worker count, so one
+     * full parallel run fits and a second one waits). 0 = no budget.
+     */
+    private static function maxServers(mixed $configured): int
+    {
+        $value = getenv('WARP_DB_MAX_SERVERS');
+        $value = $value === false || $value === '' ? $configured : $value;
+
+        if ($value === null) {
+            return self::cpuCores();
+        }
+
+        if (filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) === false) {
+            throw new RuntimeException('[warp] WARP_DB_MAX_SERVERS must be a whole number, got '.var_export($value, true));
+        }
+
+        return (int) $value;
+    }
+
+    /** CPU cores via Pest's own counter; no budget when it is not installed or cannot tell. */
+    private static function cpuCores(): int
+    {
+        if (! class_exists(CpuCoreCounter::class)) {
+            return 0;
+        }
+
+        try {
+            return (new CpuCoreCounter)->getCount();
+        } catch (\Throwable) {
+            return 0;
+        }
     }
 }

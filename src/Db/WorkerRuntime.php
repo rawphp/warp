@@ -23,6 +23,7 @@ final class WorkerRuntime
         private readonly CopyOnWriteCloner $cloner,
         private readonly MysqlBinaries $binaries,
         private readonly string $goldenDatadir,
+        private readonly ServerSlot $slot,
     ) {}
 
     /**
@@ -31,18 +32,23 @@ final class WorkerRuntime
      *
      * A failed clone or start removes the worker dir before rethrowing: the
      * owner (this process) stays alive, so {@see DeadWorkerSweep} never would.
+     *
+     * The worker owns $slot from here: it gives it back on a failed provision
+     * and on {@see shutdown()}, and keeps it through {@see recycle()}.
      */
     public static function provision(
         string $runtimeDir,
         MysqlBinaries $binaries,
         CopyOnWriteCloner $cloner,
         string $goldenDatadir,
+        ?ServerSlot $slot = null,
     ): self {
+        $slot ??= ServerSlot::take(0, '');
         $workerDir = $runtimeDir.'/w'.getmypid().'-'.bin2hex(random_bytes(3));
-        Dirs::ensure($workerDir);
         $server = null;
 
         try {
+            Dirs::ensure($workerDir);
             file_put_contents($workerDir.'/owner.pid', (string) getmypid());
 
             $cloner->clone($goldenDatadir, $workerDir.'/datadir');
@@ -51,11 +57,12 @@ final class WorkerRuntime
             $server->start();
         } catch (\Throwable $e) {
             self::discard($server, $workerDir);
+            $slot->release();
 
             throw $e;
         }
 
-        return new self($workerDir, $server, $cloner, $binaries, $goldenDatadir);
+        return new self($workerDir, $server, $cloner, $binaries, $goldenDatadir, $slot);
     }
 
     /**
@@ -72,13 +79,17 @@ final class WorkerRuntime
         $this->server->start();
     }
 
-    /** Stop mysqld and delete the whole worker directory. */
+    /** Stop mysqld, delete the whole worker directory, and give the slot back. */
     public function shutdown(): void
     {
         try {
-            $this->server->stop();
+            try {
+                $this->server->stop();
+            } finally {
+                Dirs::delete($this->workerDir);
+            }
         } finally {
-            Dirs::delete($this->workerDir);
+            $this->slot->release();
         }
     }
 
