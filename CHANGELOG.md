@@ -21,10 +21,6 @@
   boot registrations once per base application and puts them back before
   every sandbox.
 
-## 0.7.3
-
-### Fixed
-
 - **Worker mysqld memory** — the throwaway worker and golden-build mysqld now
   start with `--table_open_cache=200`, `--table_definition_cache=400`,
   `--innodb_buffer_pool_size=32M`, `--innodb_log_buffer_size=8M` and
