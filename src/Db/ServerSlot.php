@@ -39,7 +39,9 @@ final class ServerSlot
         while (true) {
             for ($i = 0; $i < $max; $i++) {
                 $file = $dir.'/slot-'.$i.'.lock';
-                $handle = @fopen($file, 'c');
+                // 'e' = close-on-exec: the mysqld this worker spawns must not inherit the lock,
+                // or a killed worker's orphaned mysqld would hold the slot for as long as it runs.
+                $handle = @fopen($file, 'ce');
 
                 if ($handle === false) {
                     throw new RuntimeException('[warp] cannot open mysqld slot '.$file);

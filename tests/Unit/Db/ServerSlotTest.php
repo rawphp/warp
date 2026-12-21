@@ -41,6 +41,40 @@ function holdSlotInChild(string $dir, int $max, float $seconds)
     return $process;
 }
 
+it('frees the slot when its holder is killed, even while a child the holder spawned lives on', function () {
+    // The holder spawns a long-lived child the way MysqldServer::start() spawns mysqld.
+    $autoload = dirname(__DIR__, 3).'/vendor/autoload.php';
+    $code = sprintf(
+        'require %s; $s = RawPHP\Warp\Db\ServerSlot::take(1, %s);'
+        .' $c = proc_open(["sleep", "30"], [0 => ["file", "/dev/null", "r"], 1 => ["file", "/dev/null", "a"], 2 => ["file", "/dev/null", "a"]], $p);'
+        .' echo proc_get_status($c)["pid"], "\n"; sleep(30);',
+        var_export($autoload, true),
+        var_export($this->dir, true),
+    );
+
+    $holder = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $childPid = (int) trim((string) fgets($pipes[1]));
+
+    try {
+        expect($childPid)->toBeGreaterThan(0)
+            ->and(slotHeld($this->dir, 0))->toBeTrue();
+
+        proc_terminate($holder, 9);
+        $deadline = microtime(true) + 5;
+        while (proc_get_status($holder)['running'] && microtime(true) < $deadline) {
+            usleep(20_000);
+        }
+
+        expect(posix_kill($childPid, 0))->toBeTrue('the child should outlive its killed holder')
+            ->and(slotHeld($this->dir, 0))->toBeFalse();
+    } finally {
+        if ($childPid > 0) {
+            posix_kill($childPid, 9);
+        }
+        proc_close($holder);
+    }
+});
+
 it('takes no lock when the budget is unlimited', function () {
     $slot = ServerSlot::take(0, $this->dir);
     $slot->release();

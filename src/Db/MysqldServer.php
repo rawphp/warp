@@ -133,7 +133,8 @@ final class MysqldServer
             '--innodb-use-native-aio=OFF',          // native AIO draws on host-wide fs.aio-max-nr; many parallel mysqlds exhaust it and fail with io_setup() EAGAIN
             '--max_connections=1000',               // ephemeral per-worker mysqld: the stock 151 default is production-tuned and a warm worker exhausts it
             // Memory: many of these run at once. Every cached table keeps its parsed triggers, and the
-            // stock cache (4000 tables x 16 instances) let a trigger-heavy schema grow one mysqld past 1 GB.
+            // stock cache (4000 open tables, split into 16 instances that each open their own copy) let a
+            // trigger-heavy schema grow one mysqld past 1 GB.
             // performance_schema stays on: host tests read it (e.g. data_locks).
             '--table_open_cache=400',
             '--table_open_cache_instances=1',
