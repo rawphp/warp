@@ -6,8 +6,11 @@ namespace RawPHP\Warp;
 
 use Closure;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Testing\ParallelTesting;
 use RawPHP\Warp\Sentinel\HermeticitySentinel;
 use RawPHP\Warp\Sentinel\LeakReport;
+use RawPHP\Warp\Support\ObjectAccess;
 use RawPHP\Warp\Warm\BootSnapshot;
 use RawPHP\Warp\Warm\SandboxBuilder;
 use RawPHP\Warp\Warm\WarmBootProbes;
@@ -58,6 +61,8 @@ final class WarmApplicationFactory
     {
         $base = $createClassicApplication();
 
+        self::adoptFacadeParallelTesting($base);
+
         // Resolve the DB manager into the base so every sandbox shares the
         // same manager (and therefore the same PDO connections): this keeps
         // RefreshDatabase's once-per-process migrate + per-test transaction
@@ -86,6 +91,37 @@ final class WarmApplicationFactory
         self::$bootCount++;
 
         return $session;
+    }
+
+    /**
+     * Testbench 11.8+ calls ParallelTesting::token() through the facade
+     * while it builds the application, before ParallelTestingServiceProvider
+     * binds its singleton. The container autowires an unshared instance for
+     * that call and the facade caches it, so the provider's boot registers
+     * the per-test callbacks (cache prefix, compiled-view path, test
+     * database) on that cached object and never on the container's
+     * singleton. Sandboxes clear the facade cache, so each one would build
+     * a fresh singleton with no callbacks, and paratest workers would share
+     * one cache prefix and one database. Bind the facade's instance into
+     * the base so every sandbox inherits the callbacks, as it does when the
+     * provider is the first to resolve ParallelTesting.
+     */
+    private static function adoptFacadeParallelTesting(Application $base): void
+    {
+        if (! class_exists(ParallelTesting::class) || ! $base->bound(ParallelTesting::class)) {
+            return;
+        }
+
+        if (ObjectAccess::read($base, fn (): bool => isset($this->instances[ParallelTesting::class]))) {
+            return;
+        }
+
+        $cached = (static fn (): mixed => self::$resolvedInstance[ParallelTesting::class] ?? null)
+            ->bindTo(null, Facade::class)();
+
+        if ($cached instanceof ParallelTesting && ObjectAccess::read($cached, fn (): mixed => $this->container) === $base) {
+            $base->instance(ParallelTesting::class, $cached);
+        }
     }
 
     public static function base(): ?Application
