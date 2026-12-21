@@ -51,7 +51,16 @@ function warpGateState(GateContract $gate): array
  * non-User subject, and CI goes red or green depending on which tests share
  * a worker. Classic mode builds a fresh Gate per test; each sandbox must
  * start from the Gate's boot-time registrations.
+ *
+ * Start from a warm base this file boots itself: a base left behind by an
+ * earlier test (WarmApplicationFactoryTest boots one from the classic
+ * TestCase) never ran BootGateServiceProvider, so its sandboxes would each
+ * build their own Gate and the leak would not show.
  */
+beforeAll(function (): void {
+    WarmApplicationFactory::scrap();
+});
+
 it('registers every kind of Gate entry on the shared boot Gate in the first sandbox', function () {
     $gate = $this->app->make(GateContract::class);
 
