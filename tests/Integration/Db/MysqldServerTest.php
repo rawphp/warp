@@ -110,10 +110,42 @@ it('starts with memory caps sized for a throwaway worker, not production default
 
     expect((int) $vars['table_open_cache'])->toBe(200)
         ->and((int) $vars['table_definition_cache'])->toBe(400)
-        ->and((int) $vars['performance_schema'])->toBe(0)
+        ->and((int) $vars['performance_schema'])->toBe(1)
         ->and((int) $vars['innodb_buffer_pool_size'])->toBe(32 * 1024 * 1024)
         ->and((int) $vars['innodb_log_buffer_size'])->toBe(8 * 1024 * 1024)
         ->and((int) $vars['temptable_max_ram'])->toBe(64 * 1024 * 1024);
+});
+
+it('reports the row locks a transaction holds in performance_schema.data_locks', function () {
+    $this->server->initialize();
+    $this->server->start();
+    $this->server->createDatabase('warp_locks');
+
+    // Host tests read performance_schema (people-hub's audit owner tests assert
+    // the rows an update share-locks), so a worker mysqld must keep it on.
+    $pdo = new PDO(
+        'mysql:unix_socket='.$this->socket.';dbname=warp_locks',
+        'root',
+        '',
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+    );
+    $pdo->exec('CREATE TABLE accounts (id INT PRIMARY KEY, balance INT NOT NULL) ENGINE=InnoDB');
+    $pdo->exec('INSERT INTO accounts (id, balance) VALUES (1, 10), (2, 20)');
+
+    $pdo->beginTransaction();
+
+    try {
+        $pdo->exec('UPDATE accounts SET balance = balance + 1 WHERE id = 1');
+
+        $locks = (int) $pdo->query(
+            'SELECT COUNT(*) FROM performance_schema.data_locks WHERE engine_transaction_id ='
+            .' (SELECT trx_id FROM information_schema.innodb_trx WHERE trx_mysql_thread_id = CONNECTION_ID())',
+        )->fetchColumn();
+
+        expect($locks)->toBeGreaterThan(0);
+    } finally {
+        $pdo->rollBack();
+    }
 });
 
 it('holds under 400 MB with many trigger-heavy tables open across connections', function () {
