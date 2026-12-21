@@ -95,7 +95,8 @@ final class TestFileResolver
 
             $property = $class->getProperty('__filename');
 
-            if (! $property->isStatic() || ! $property->isPublic() || ! $property->isInitialized()) {
+            // Pest 4+ declares the property public, Pest 3 private; both are static.
+            if (! $property->isStatic() || ! $property->isInitialized()) {
                 return self::$filenameByClass[$className] = null;
             }
 

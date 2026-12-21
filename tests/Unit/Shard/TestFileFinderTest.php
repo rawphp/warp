@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
+use Composer\InstalledVersions;
 use RawPHP\Warp\Shard\TestFileFinder;
 use RawPHP\Warp\Support\Dirs;
-use Composer\InstalledVersions;
 use SebastianBergmann\FileIterator\Facade;
 
 /** php-file-iterator 5.x, 6.x and 7.0.0: the excluder takes only the exclude list. */
