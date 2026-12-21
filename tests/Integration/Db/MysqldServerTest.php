@@ -96,3 +96,83 @@ it('accepts far more simultaneous connections than the stock mysqld default', fu
         $connections = [];
     }
 });
+
+it('starts with memory caps sized for a throwaway worker, not production defaults', function () {
+    $this->server->initialize();
+    $this->server->start();
+
+    $pdo = new PDO('mysql:unix_socket='.$this->socket, 'root', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $vars = $pdo->query(
+        'SELECT @@table_open_cache AS table_open_cache, @@performance_schema AS performance_schema,'
+        .' @@innodb_buffer_pool_size AS innodb_buffer_pool_size, @@temptable_max_ram AS temptable_max_ram',
+    )->fetch(PDO::FETCH_ASSOC);
+
+    expect((int) $vars['table_open_cache'])->toBe(200)
+        ->and((int) $vars['performance_schema'])->toBe(0)
+        ->and((int) $vars['innodb_buffer_pool_size'])->toBe(32 * 1024 * 1024)
+        ->and((int) $vars['temptable_max_ram'])->toBe(64 * 1024 * 1024);
+});
+
+it('holds under 400 MB with many trigger-heavy tables open across connections', function () {
+    $this->server->initialize();
+    $this->server->start();
+    $this->server->createDatabase('warp_mem');
+
+    $connect = fn (): PDO => new PDO(
+        'mysql:unix_socket='.$this->socket.';dbname=warp_mem',
+        'root',
+        '',
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+    );
+
+    // Each cached open table keeps its own parsed copy of its triggers
+    // (sp_head::main_mem_root), so this is the shape that blew a people-hub
+    // worker past 1 GB: many tables, audit triggers with long bodies.
+    $body = static function (string $tag): string {
+        $statements = '';
+
+        for ($i = 0; $i < 12; $i++) {
+            $statements .= "SET @warp_{$tag}_{$i} = CONCAT_WS('|', NEW.id, NEW.payload, '"
+                .str_repeat('audit-trail-padding-', 4)."{$i}');\n";
+        }
+
+        return "BEGIN\n{$statements}END";
+    };
+
+    $ddl = $connect();
+
+    for ($t = 0; $t < 50; $t++) {
+        $ddl->exec("CREATE TABLE t{$t} (id INT AUTO_INCREMENT PRIMARY KEY, payload VARCHAR(255) NOT NULL)");
+
+        foreach (['bi' => 'BEFORE INSERT', 'ai' => 'AFTER INSERT', 'bu' => 'BEFORE UPDATE'] as $tag => $event) {
+            $trigger = $body($tag);
+
+            expect(strlen($trigger))->toBeGreaterThanOrEqual(1024);
+
+            $ddl->exec("CREATE TRIGGER t{$t}_{$tag} {$event} ON t{$t} FOR EACH ROW {$trigger}");
+        }
+    }
+
+    $ddl = null;
+
+    // Fire every trigger from three connections so each table is opened (and its
+    // triggers parsed) more than once.
+    $connections = [$connect(), $connect(), $connect()];
+
+    foreach ($connections as $pdo) {
+        for ($t = 0; $t < 50; $t++) {
+            $pdo->exec("INSERT INTO t{$t} (payload) VALUES ('row')");
+            $pdo->exec("UPDATE t{$t} SET payload = 'touched'");
+        }
+    }
+
+    // performance_schema is OFF, so sys.memory_* has nothing to read: measure RSS.
+    $pid = (int) trim((string) file_get_contents($this->tmp.'/datadir/warp-mysqld.pid'));
+    $rssKb = (int) trim((string) shell_exec('ps -o rss= -p '.$pid));
+
+    $connections = [];
+
+    expect($pid)->toBeGreaterThan(0)
+        ->and($rssKb)->toBeGreaterThan(0)
+        ->and($rssKb)->toBeLessThan(400 * 1024);
+});
