@@ -5,7 +5,7 @@ Install Warp in a Laravel app, wire one trait, keep **classic** behaviour by def
 ## Before you start
 
 - PHP **8.4+**
-- A Laravel app that already runs tests with **Pest** (Warp’s own package suite uses Pest 4; the library requires only PHP plus PHPUnit components — Illuminate comes from your app)
+- A Laravel app that already runs tests with **Pest** (Warp’s own package suite uses Pest 5; the library requires only PHP plus PHPUnit components — Illuminate comes from your app)
 - Ability to change your base `TestCase` (or equivalent)
 
 Time: a few minutes for install and trait wiring; suite runtime depends on your project.
