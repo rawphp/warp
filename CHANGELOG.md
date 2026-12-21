@@ -24,6 +24,19 @@
   test file under Pest 3, which keeps the file path in a private
   static `$__filename` where Pest 4 and 5 keep a public one. Before, every
   Pest 3 test came back unattributed and the timings artifact was empty.
+- **Worker mysqld memory** — the throwaway worker and golden-build mysqld now
+  start with `--table_open_cache=200`, `--table_definition_cache=400`,
+  `--innodb_buffer_pool_size=32M`, `--innodb_log_buffer_size=8M` and
+  `--temptable_max_ram=64M`, so each holds a few hundred MB instead of MySQL
+  8.4's production defaults. Trigger-heavy schemas no longer grow each worker
+  to 1–4 GB, since every cached open table keeps its own parsed copy of its
+  triggers. `performance_schema` stays on, because host tests read it (for
+  example `performance_schema.data_locks`); its own buffers are trimmed with
+  `--performance_schema_digests_size=1000` and a zero size for the four
+  `performance_schema_events_*_history_long_size` buffers, whose consumers are
+  off by default. So the four `events_*_history_long` tables stay empty even
+  when a host enables their consumers at runtime, and the statement digest
+  summary holds at most 1000 rows per worker.
 
 ### Changed
 
@@ -38,20 +51,6 @@
   callbacks (cache prefix, compiled-view path, test database) on
   orchestra/testbench-core 11.8+, which resolves `ParallelTesting` through
   its facade before the service provider binds it.
-
-- **Worker mysqld memory** — the throwaway worker and golden-build mysqld now
-  start with `--table_open_cache=200`, `--table_definition_cache=400`,
-  `--innodb_buffer_pool_size=32M`, `--innodb_log_buffer_size=8M` and
-  `--temptable_max_ram=64M`, so each holds a few hundred MB instead of MySQL
-  8.4's production defaults. Trigger-heavy schemas no longer grow each worker
-  to 1–4 GB, since every cached open table keeps its own parsed copy of its
-  triggers. `performance_schema` stays on, because host tests read it (for
-  example `performance_schema.data_locks`); its own buffers are trimmed with
-  `--performance_schema_digests_size=1000` and a zero size for the four
-  `performance_schema_events_*_history_long_size` buffers, whose consumers are
-  off by default. So the four `events_*_history_long` tables stay empty even
-  when a host enables their consumers at runtime, and the statement digest
-  summary holds at most 1000 rows per worker.
 
 ## 0.7.2 - 2026-11-08
 
