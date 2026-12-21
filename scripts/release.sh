@@ -29,8 +29,9 @@
 #   4. composer audit --abandoned=ignore
 #   5. pest (full suite — default ON)
 #
-# Remote CI (.github/workflows/ci.yml) runs pint + pest on PHP 8.4/8.5 for every
-# PR and push to main. Prefer green CI before tagging.
+# Remote CI (.github/workflows/ci.yml) runs pint + pest on PHP 8.4/8.5/8.6, plus
+# pest on PHPUnit 11 and 12, for every PR and push to main. Prefer green CI before
+# tagging.
 #
 # Hotfix escape: --skip-suite opts out of local Pest only. Document the reason.
 # --skip-tests remains dry-run only.

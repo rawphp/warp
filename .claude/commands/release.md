@@ -146,7 +146,7 @@ On gate failure: paste the failing script output + last relevant error lines, st
 composer release:dry
 ```
 
-CI: `.github/workflows/ci.yml` (pint + pest on PHP 8.4/8.5 for PR + push to main — **no publish**).
+CI: `.github/workflows/ci.yml` (pint + pest on PHP 8.4/8.5/8.6, and pest on PHPUnit 11 and 12, for PR + push to main — **no publish**).
 
 ## Out of scope
 

@@ -2,9 +2,31 @@
 
 declare(strict_types=1);
 
+use Composer\InstalledVersions;
 use RawPHP\Warp\Shard\TestFileFinder;
 use RawPHP\Warp\Support\Dirs;
 use SebastianBergmann\FileIterator\Facade;
+
+/** php-file-iterator 5.x, 6.x and 7.0.0: the excluder takes only the exclude list. */
+final class WarpFinderExcludeOnlyFixture
+{
+    /** @param list<string> $exclude */
+    public function __construct(RecursiveDirectoryIterator $iterator, array $exclude) {}
+}
+
+/** php-file-iterator 7.0.1+: the excluder takes the base path before the exclude list. */
+final class WarpFinderBasePathFixture
+{
+    /** @param list<string> $exclude */
+    public function __construct(RecursiveDirectoryIterator $iterator, string $basePath, array $exclude) {}
+}
+
+/** A later 7.x that appends an optional parameter must still count as the base-path shape. */
+final class WarpFinderBasePathWithOptionFixture
+{
+    /** @param list<string> $exclude */
+    public function __construct(RecursiveDirectoryIterator $iterator, string $basePath, array $exclude, bool $excludeHidden = true) {}
+}
 
 beforeEach(function () {
     $this->tmp = sys_get_temp_dir().'/warp-finder-'.bin2hex(random_bytes(4));
@@ -137,4 +159,16 @@ it('matches the phpunit file-iterator facade discovery for the same tree', funct
     );
 
     expect($ours)->toBe($phpunit);
+});
+
+it('detects the excluder constructor shape by its base-path parameter, not its arity', function () {
+    expect(TestFileFinder::excluderTakesBasePath(WarpFinderExcludeOnlyFixture::class))->toBeFalse()
+        ->and(TestFileFinder::excluderTakesBasePath(WarpFinderBasePathFixture::class))->toBeTrue()
+        ->and(TestFileFinder::excluderTakesBasePath(WarpFinderBasePathWithOptionFixture::class))->toBeTrue();
+});
+
+it('detects the installed php-file-iterator excluder shape', function () {
+    $version = (string) InstalledVersions::getVersion('phpunit/php-file-iterator');
+
+    expect(TestFileFinder::excluderTakesBasePath())->toBe(version_compare($version, '7.0.1', '>='));
 });

@@ -7,6 +7,8 @@ namespace RawPHP\Warp\Shard;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use ReflectionMethod;
+use ReflectionNamedType;
 use RuntimeException;
 use SebastianBergmann\FileIterator\ExcludeIterator;
 use SebastianBergmann\FileIterator\Iterator as FileIteratorFilter;
@@ -33,7 +35,9 @@ final class TestFileFinder
      * stay in parity with what phpunit itself discovers. The top-level path
      * is passed through as given rather than via the package's Factory (which
      * would realpath() it during wildcard resolution and break the
-     * given-path-form contract above).
+     * given-path-form contract above). Only the excluder gets the resolved
+     * path, which php-file-iterator 7.0.1+ needs to find hidden directories
+     * below the walked one.
      *
      * @param  list<string>  $paths
      * @param  list<string>|string  $suffix
@@ -62,19 +66,7 @@ final class TestFileFinder
                 throw new RuntimeException('[warp] no such test path: '.$path);
             }
 
-            $iterator = new FileIteratorFilter(
-                $clean,
-                new RecursiveIteratorIterator(
-                    new ExcludeIterator(
-                        new RecursiveDirectoryIterator(
-                            $clean,
-                            FilesystemIterator::FOLLOW_SYMLINKS | FilesystemIterator::SKIP_DOTS,
-                        ),
-                        [],
-                    ),
-                ),
-                $suffixes,
-            );
+            $iterator = self::iterator($clean, $suffixes);
 
             foreach ($iterator as $file) {
                 $files[] = $file->getPathname();
@@ -85,5 +77,49 @@ final class TestFileFinder
         sort($files);
 
         return $files;
+    }
+
+    /**
+     * Whether the excluder's second constructor parameter is the string base
+     * path php-file-iterator 7.0.1+ added, rather than the exclude list. The
+     * check reads that parameter's type, not the parameter count, so a later
+     * release that appends an optional parameter keeps the 7.0.1 shape.
+     *
+     * @param  class-string  $excluder
+     */
+    public static function excluderTakesBasePath(string $excluder = ExcludeIterator::class): bool
+    {
+        $basePath = (new ReflectionMethod($excluder, '__construct'))->getParameters()[1] ?? null;
+        $type = $basePath?->getType();
+
+        return $type instanceof ReflectionNamedType && $type->getName() === 'string';
+    }
+
+    /**
+     * php-file-iterator 7.0.1 (PHPUnit 13) moved the base path from the
+     * suffix filter to the excluder, which now prunes hidden directories
+     * relative to it. Earlier releases (PHPUnit 11/12) take it on the filter.
+     *
+     * @param  list<string>  $suffixes
+     */
+    private static function iterator(string $directory, array $suffixes): FileIteratorFilter
+    {
+        $walk = new RecursiveDirectoryIterator(
+            $directory,
+            FilesystemIterator::FOLLOW_SYMLINKS | FilesystemIterator::SKIP_DOTS,
+        );
+
+        if (self::excluderTakesBasePath()) {
+            return new FileIteratorFilter(
+                new RecursiveIteratorIterator(new ExcludeIterator($walk, (string) realpath($directory), [])),
+                $suffixes,
+            );
+        }
+
+        return new FileIteratorFilter(
+            $directory,
+            new RecursiveIteratorIterator(new ExcludeIterator($walk, [])),
+            $suffixes,
+        );
     }
 }
