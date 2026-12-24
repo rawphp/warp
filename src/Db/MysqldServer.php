@@ -19,6 +19,9 @@ final class MysqldServer
     /** Ports tried before a TCP start gives up: each loss is a rare race, so ten in a row is not one. */
     private const PORT_ATTEMPTS = 10;
 
+    /** How long a process gets to disappear after a SIGKILL that was delivered. */
+    private const KILL_SETTLE_SECONDS = 10;
+
     /** @var resource|null */
     private $process = null;
 
@@ -27,9 +30,14 @@ final class MysqldServer
     /** Size of the error log when the current mysqld was spawned; it is appended to across starts. */
     private int $logOffset = 0;
 
+    /** @var Closure(resource, int): bool */
+    private readonly Closure $signal;
+
     /**
-     * @param  string|null  $tmpdir  set only in TCP mode, by {@see tcp()}
-     * @param  (Closure(): int)|null  $pickPort
+     * @param  string|null  $tmpdir  mysqld's --tmpdir; null leaves it to mysqld
+     * @param  bool  $tcp  set only by {@see tcp()}
+     * @param  (Closure(): int)|null  $pickPort  needed when $tcp
+     * @param  (Closure(resource, int): bool)|null  $signal  test seam; null sends real signals
      */
     public function __construct(
         private readonly MysqlBinaries $binaries,
@@ -37,8 +45,12 @@ final class MysqldServer
         private readonly string $socket,
         private readonly string $errorLog,
         private readonly ?string $tmpdir = null,
+        private readonly bool $tcp = false,
         private readonly ?Closure $pickPort = null,
+        ?Closure $signal = null,
     ) {
+        $this->signal = $signal ?? proc_terminate(...);
+
         // macOS caps sun_path at 104 bytes; fail loudly here, not deep inside mysqld.
         if (strlen($this->socket) > 100) {
             throw new RuntimeException(
@@ -52,6 +64,7 @@ final class MysqldServer
      * stats its temp directory at start, and aborts when TMPDIR (or /tmp) is closed.
      *
      * @param  (Closure(): int)|null  $pickPort  test seam; null picks a free port
+     * @param  (Closure(resource, int): bool)|null  $signal  test seam; null sends real signals
      */
     public static function tcp(
         MysqlBinaries $binaries,
@@ -59,8 +72,9 @@ final class MysqldServer
         string $tmpdir,
         string $errorLog,
         ?Closure $pickPort = null,
+        ?Closure $signal = null,
     ): self {
-        return new self($binaries, $datadir, '', $errorLog, $tmpdir, $pickPort ?? self::freePort(...));
+        return new self($binaries, $datadir, '', $errorLog, $tmpdir, true, $pickPort ?? self::freePort(...), $signal);
     }
 
     /** Path of the Unix socket; empty in TCP mode. */
@@ -80,23 +94,21 @@ final class MysqldServer
     {
         Dirs::ensure(dirname($this->datadir));
 
-        if ($this->tmpdir !== null) {
-            Dirs::ensure($this->tmpdir);
-        }
+        $this->ensureTmpdir();
 
-        self::runToCompletion($this->initializeFlags(), $timeoutSeconds, $this->errorLog);
+        $this->runToCompletion($this->initializeFlags(), $timeoutSeconds);
     }
 
     public function start(int $timeoutSeconds = 60): void
     {
-        if ($this->tmpdir === null) {
+        $this->ensureTmpdir();
+
+        if (! $this->tcp) {
             $this->spawn();
             $this->waitUntilReady($timeoutSeconds);
 
             return;
         }
-
-        Dirs::ensure($this->tmpdir);
 
         // Nothing can reserve a port for mysqld, so another process may take the
         // picked one before mysqld binds it. mysqld then exits and says so.
@@ -115,6 +127,13 @@ final class MysqldServer
                     throw $e;
                 }
             }
+        }
+    }
+
+    private function ensureTmpdir(): void
+    {
+        if ($this->tmpdir !== null) {
+            Dirs::ensure($this->tmpdir);
         }
     }
 
@@ -138,16 +157,16 @@ final class MysqldServer
 
     public function createDatabase(string $name): void
     {
-        self::runToCompletion([
+        $this->runToCompletion([
             $this->binaries->mysqladmin,
             '--no-defaults',
-            ...($this->tmpdir === null
-                ? ['--socket='.$this->socket]
-                : ['--protocol=TCP', '--host=127.0.0.1', '--port='.$this->port]),
+            ...($this->tcp
+                ? ['--protocol=TCP', '--host=127.0.0.1', '--port='.$this->port]
+                : ['--socket='.$this->socket]),
             '--user=root',
             'create',
             $name,
-        ], 30, $this->errorLog);
+        ], 30);
     }
 
     /** SIGTERM = clean InnoDB shutdown; golden clones must never need crash recovery. */
@@ -157,24 +176,61 @@ final class MysqldServer
             return;
         }
 
-        proc_terminate($this->process, 15);
+        $process = $this->process;
+        $this->process = null;
 
+        // A refused signal will not be obeyed later: only a delivered one is worth waiting for.
+        $sent = ($this->signal)($process, 15);
+
+        if (self::exited($process, $sent ? $timeoutSeconds : 0)) {
+            proc_close($process);
+
+            return;
+        }
+
+        $this->kill($process, 'mysqld');
+
+        throw new RuntimeException('[warp] mysqld refused to shut down cleanly — see '.$this->errorLog);
+    }
+
+    /**
+     * SIGKILL, for a process that did not end by itself. Throws when it survives
+     * that too: proc_close() would then wait for it for ever, so it is not called.
+     *
+     * @param  resource  $process
+     */
+    private function kill($process, string $name): void
+    {
+        $sent = ($this->signal)($process, 9);
+
+        if (! self::exited($process, $sent ? self::KILL_SETTLE_SECONDS : 0)) {
+            throw new RuntimeException(
+                "[warp] cannot stop {$name} (pid ".proc_get_status($process)['pid'].'): it is still running after SIGKILL. '
+                .'Inside a sandbox AppArmor can refuse every signal to /usr/sbin/mysqld; if so, point WARP_DB_MYSQLD at a copy of mysqld outside /usr/sbin.',
+            );
+        }
+
+        proc_close($process);
+    }
+
+    /**
+     * Wait up to $timeoutSeconds for $process to end; with 0, look once.
+     *
+     * @param  resource  $process
+     */
+    private static function exited($process, int $timeoutSeconds): bool
+    {
         $deadline = microtime(true) + $timeoutSeconds;
 
-        while (proc_get_status($this->process)['running']) {
-            if (microtime(true) > $deadline) {
-                proc_terminate($this->process, 9);
-                proc_close($this->process);
-                $this->process = null;
-
-                throw new RuntimeException('[warp] mysqld refused to shut down cleanly — see '.$this->errorLog);
+        while (proc_get_status($process)['running']) {
+            if (microtime(true) >= $deadline) {
+                return false;
             }
 
             usleep(50_000);
         }
 
-        proc_close($this->process);
-        $this->process = null;
+        return true;
     }
 
     /** @return list<string> */
@@ -187,8 +243,14 @@ final class MysqldServer
             '--datadir='.$this->datadir,
             '--log-error='.$this->errorLog,
             '--innodb-use-native-aio=OFF',          // initialize starts InnoDB too: same AIO context grab as a worker start
-            ...($this->tmpdir === null ? [] : ['--tmpdir='.$this->tmpdir]),
+            ...$this->tmpdirFlag(),
         ];
+    }
+
+    /** @return list<string> */
+    private function tmpdirFlag(): array
+    {
+        return $this->tmpdir === null ? [] : ['--tmpdir='.$this->tmpdir];
     }
 
     /** @return list<string> */
@@ -201,9 +263,10 @@ final class MysqldServer
             '--socket='.$this->socket,
             '--pid-file='.$this->datadir.'/warp-mysqld.pid',
             '--log-error='.$this->errorLog,
-            ...($this->tmpdir === null
-                ? ['--skip-networking']             // unix socket only — no port juggling
-                : ['--bind-address=127.0.0.1', '--port='.$this->port, '--tmpdir='.$this->tmpdir]),
+            ...($this->tcp
+                ? ['--bind-address=127.0.0.1', '--port='.$this->port]
+                : ['--skip-networking']),           // unix socket only — no port juggling
+            ...$this->tmpdirFlag(),
             '--mysqlx=OFF',                         // no second (X plugin) socket
             '--skip-log-bin',                       // throwaway data: durability off
             '--sync_binlog=0',
@@ -252,13 +315,13 @@ final class MysqldServer
     {
         // On TCP an answer proves nothing by itself: until our mysqld finds the port
         // taken, the one answering is whoever took it. Only our own log can tell.
-        if ($this->tmpdir !== null
+        if ($this->tcp
             && preg_match('/ready for connections\b.*\bport: '.$this->port.'\b/', $this->logSinceSpawn()) !== 1) {
             return false;
         }
 
         // mysqld creates the socket only once it accepts connections.
-        $address = $this->tmpdir === null ? 'unix://'.$this->socket : 'tcp://127.0.0.1:'.$this->port;
+        $address = $this->tcp ? 'tcp://127.0.0.1:'.$this->port : 'unix://'.$this->socket;
         $probe = @stream_socket_client($address, $errno, $error, 1);
 
         if ($probe === false) {
@@ -291,36 +354,29 @@ final class MysqldServer
     }
 
     /** @param list<string> $command */
-    private static function runToCompletion(array $command, int $timeoutSeconds, string $errorLog): void
+    private function runToCompletion(array $command, int $timeoutSeconds): void
     {
         $process = proc_open($command, [
             0 => ['file', '/dev/null', 'r'],
-            1 => ['file', $errorLog, 'a'],
-            2 => ['file', $errorLog, 'a'],
+            1 => ['file', $this->errorLog, 'a'],
+            2 => ['file', $this->errorLog, 'a'],
         ], $pipes);
 
         if ($process === false) {
             throw new RuntimeException('[warp] failed to run '.$command[0]);
         }
 
-        $deadline = microtime(true) + $timeoutSeconds;
+        if (! self::exited($process, $timeoutSeconds)) {
+            $this->kill($process, $command[0]);
 
-        while (proc_get_status($process)['running']) {
-            if (microtime(true) > $deadline) {
-                proc_terminate($process, 9);
-                proc_close($process);
-
-                throw new RuntimeException('[warp] timed out: '.implode(' ', $command).' — see '.$errorLog);
-            }
-
-            usleep(50_000);
+            throw new RuntimeException('[warp] timed out: '.implode(' ', $command).' — see '.$this->errorLog);
         }
 
         $exit = proc_get_status($process)['exitcode'];
         proc_close($process);
 
         if ($exit !== 0) {
-            throw new RuntimeException('[warp] `'.implode(' ', $command).'` exited '.$exit.' — see '.$errorLog);
+            throw new RuntimeException('[warp] `'.implode(' ', $command).'` exited '.$exit.' — see '.$this->errorLog);
         }
     }
 }
