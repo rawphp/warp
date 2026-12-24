@@ -32,6 +32,7 @@ final class GoldenSnapshotBuilder
                 return; // another worker built it while we waited on the lock
             }
 
+            $this->store->deleteLeftoverStaging($key);
             $staging = $this->store->stagingPath($key);
             Dirs::delete($staging);
             Dirs::ensure($staging);
@@ -54,7 +55,7 @@ final class GoldenSnapshotBuilder
                 try {
                     Dirs::delete($staging);
                 } catch (Throwable) {
-                    // The next build of this key deletes it first; $e is what to report.
+                    // The next build of this key deletes it, whichever process that is; $e is what to report.
                 }
                 self::removeSocket($socket);
 

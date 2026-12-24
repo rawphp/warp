@@ -44,6 +44,28 @@ final class SnapshotStore
         return $this->path($key).'.staging-'.getmypid();
     }
 
+    /**
+     * Delete what dead builds of $key left behind. Only under {@see withLock()},
+     * which says that no other build of the key is alive.
+     */
+    public function deleteLeftoverStaging(string $key): void
+    {
+        $prefix = basename($this->path($key)).'.staging-';
+
+        foreach (scandir($this->root) ?: [] as $name) {
+            if (! str_starts_with($name, $prefix)) {
+                continue;
+            }
+
+            try {
+                Dirs::delete($this->root.'/'.$name);
+            } catch (RuntimeException) {
+                // A mysqld that could not be stopped may still write there. This build
+                // does not need the directory, and the next one tries again.
+            }
+        }
+    }
+
     /** Atomically publish a fully-built staging dir as the golden snapshot. */
     public function promote(string $staging, string $key): void
     {

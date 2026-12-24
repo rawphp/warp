@@ -62,6 +62,36 @@ it('reports a failed build together with the mysqld it left running', function (
         ->and($thrown->getPrevious())->toBe($failure);
 })->with(['and cleans up' => false, 'and cannot clean up' => true]);
 
+it('deletes what earlier failed builds of the same snapshot left behind, before it builds', function (bool $stuck) {
+    $store = new SnapshotStore($this->tmp.'/snapshots');
+    $key = str_repeat('a', 64);
+    $others = str_repeat('b', 64);
+    // Named after the process that built them, which is never this one.
+    $left = [$store->path($key).'.staging-1', $store->path($key).'.staging-2'];
+    $kept = $store->path($others).'.staging-1';
+    foreach ([...$left, $kept] as $dir) {
+        Dirs::ensure($dir.'/datadir');
+        file_put_contents($dir.'/datadir/ibdata1', 'x');
+    }
+    if ($stuck) {
+        // Its mysqld still runs and writes there: no reason to refuse this build.
+        Dirs::installTestBeforeFsOp(static fn (string $op, string $path) => str_starts_with($path, $left[0])
+            ? throw new RuntimeException('directory not empty')
+            : null);
+    }
+    $seen = null;
+    $build = function () use (&$seen, $store, $key): void {
+        (new GoldenSnapshotBuilder($this->binaries, $store, tcp: true))->build($key, 'app_test', function () use (&$seen): void {
+            $seen = glob($this->tmp.'/snapshots/*.staging-*');
+
+            throw new LogicException('the migration failed');
+        });
+    };
+
+    expect($build)->toThrow(LogicException::class, 'the migration failed')
+        ->and($seen)->toEqualCanonicalizing([...($stuck ? [$left[0]] : []), $store->stagingPath($key), $kept]);
+})->with(['all of them' => false, 'but one that cannot be deleted' => true]);
+
 it('reports a worker whose start broke off together with the mysqld it left running', function () {
     Dirs::ensure($this->tmp.'/golden');
     // Something other than mysqld ends start(), so mysqld is still there to be stopped.
