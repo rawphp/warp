@@ -49,11 +49,13 @@ final class GoldenSnapshotBuilder
 
                 $this->verifySchemaLanded($staging, $database);
             } catch (Throwable $e) {
+                $e = $server->stopAfter($e);
+
                 try {
-                    $server->stop();
+                    Dirs::delete($staging);
                 } catch (Throwable) {
+                    // The next build of this key deletes it first; $e is what to report.
                 }
-                Dirs::delete($staging);
                 self::removeSocket($socket);
 
                 throw $e;

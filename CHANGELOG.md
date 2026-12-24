@@ -24,8 +24,10 @@
   inside it, so nothing needs a writable `/tmp`. Everywhere else the flags,
   paths and defaults are those of 0.8.0.
 - **A `mysqld` that cannot be signalled no longer hangs the run** — Warp waited
-  forever for it to exit. It now stops with an error that names the pid and
-  `WARP_DB_MYSQLD`.
+  forever for it to exit. It now finds out while `mysqld` starts, and fails with
+  an error that names the pid and `WARP_DB_MYSQLD`. Later tests in the process
+  fail at once with the same error instead of leaving one more `mysqld` each.
+  When a snapshot build failed first, the error tells both.
 
 ## 0.8.0 - 2026-12-21
 

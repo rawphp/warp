@@ -64,7 +64,8 @@ final class WorkerRuntime
             $server = self::newServer($binaries, $workerDir, $tcp);
             $server->start();
         } catch (\Throwable $e) {
-            self::discard($server, $workerDir);
+            $e = $server?->stopAfter($e) ?? $e;
+            self::discard($workerDir);
             self::closeLock($ownerLock);
             $slot->release();
 
@@ -125,14 +126,9 @@ final class WorkerRuntime
         return $this->server;
     }
 
-    /** Best-effort teardown on a failure path; never masks the caller's exception. */
-    private static function discard(?MysqldServer $server, string $workerDir): void
+    /** Best-effort removal on a failure path; never masks the caller's exception. */
+    private static function discard(string $workerDir): void
     {
-        try {
-            $server?->stop();
-        } catch (\Throwable) {
-        }
-
         try {
             Dirs::delete($workerDir);
         } catch (\Throwable) {
