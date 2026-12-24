@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RawPHP\Warp\Db;
 
+use Closure;
 use Fidry\CpuCoreCounter\CpuCoreCounter;
 use Illuminate\Foundation\Application;
 use RuntimeException;
@@ -30,9 +31,11 @@ final class SnapshotConfig
         public readonly ?string $mysqldBinary,
         public readonly int $maxServers,
         public readonly string $slotsDir,
+        public readonly bool $tcp = false,
     ) {}
 
-    public static function fromApplication(Application $app): self
+    /** @param  (Closure(): bool)|null  $unixSocketsWork  test seam; null asks the machine */
+    public static function fromApplication(Application $app, ?Closure $unixSocketsWork = null): self
     {
         $config = $app->make('config');
         $base = $app->basePath();
@@ -53,6 +56,13 @@ final class SnapshotConfig
             throw new RuntimeException("[warp] no database name configured for connection '{$connection}'.");
         }
 
+        $tcp = self::tcp($unixSocketsWork ?? self::unixSocketsWork(...));
+
+        // Where Unix sockets are closed, /tmp usually is too: TCP mode stays inside the app.
+        $runtimeDir = (getenv('WARP_DB_RUNTIME_DIR') ?: null)
+            ?? $config->get('warp.db.runtime_dir')
+            ?? ($tcp ? $base.'/.warp/run' : '/tmp/warp-db');
+
         return new self(
             connection: $connection,
             database: $database,
@@ -65,14 +75,47 @@ final class SnapshotConfig
             snapshotDir: (getenv('WARP_DB_SNAPSHOT_DIR') ?: null)
                 ?? $config->get('warp.db.snapshot_dir')
                 ?? $base.'/.warp/snapshots',
-            runtimeDir: (getenv('WARP_DB_RUNTIME_DIR') ?: null)
-                ?? $config->get('warp.db.runtime_dir')
-                ?? '/tmp/warp-db',
+            runtimeDir: $runtimeDir,
             appBasePath: $base,
             mysqldBinary: (getenv('WARP_DB_MYSQLD') ?: null) ?? $config->get('warp.db.mysqld'),
             maxServers: self::maxServers($config->get('warp.db.max_servers')),
-            slotsDir: $config->get('warp.db.slots_dir') ?? '/tmp/warp-db-slots',
+            slotsDir: (getenv('WARP_DB_SLOTS_DIR') ?: null)
+                ?? $config->get('warp.db.slots_dir')
+                ?? ($tcp ? $runtimeDir.'/slots' : '/tmp/warp-db-slots'),
+            tcp: $tcp,
         );
+    }
+
+    /**
+     * WARP_DB_TCP: 1 = mysqld on a loopback port, 0 = on a Unix socket. Unset, the
+     * socket is used wherever one can be created.
+     *
+     * @param  Closure(): bool  $unixSocketsWork
+     */
+    private static function tcp(Closure $unixSocketsWork): bool
+    {
+        $value = (string) getenv('WARP_DB_TCP');
+
+        return match ($value) {
+            '' => ! $unixSocketsWork(),
+            '1', 'on', 'true' => true,
+            '0', 'off', 'false' => false,
+            default => throw new RuntimeException('[warp] WARP_DB_TCP must be 1 or 0, got '.var_export($value, true)),
+        };
+    }
+
+    /**
+     * Whether this process may create an AF_UNIX socket; a sandbox can refuse the
+     * socket() call itself. Connecting to a path that cannot exist creates the
+     * socket first and leaves nothing behind. PHP reports a refused socket() with
+     * errno 0, and a failed connect with the errno of connect().
+     */
+    private static function unixSocketsWork(): bool
+    {
+        $errno = 0;
+        $probe = @stream_socket_client('unix:///dev/null/warp-probe', $errno, $error, 1);
+
+        return $probe !== false || $errno !== 0;
     }
 
     /**
