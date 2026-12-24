@@ -5,6 +5,7 @@ declare(strict_types=1);
 use RawPHP\Warp\Db\MysqlBinaries;
 use RawPHP\Warp\Db\MysqldServer;
 use RawPHP\Warp\Support\Dirs;
+use RawPHP\Warp\Tests\Fixtures\FakeMysqld;
 
 beforeEach(function () {
     $this->tmp = sys_get_temp_dir().'/warp-tcp-'.bin2hex(random_bytes(4));
@@ -12,30 +13,7 @@ beforeEach(function () {
     $this->log = $this->tmp.'/error.log';
     $this->holders = [];
 
-    // A "mysqld" that takes --port or reports it taken, in mysqld's own words.
-    // $sleep holds back its bind, the way a real one runs InnoDB up first.
-    $this->fakeMysqld = function (float $sleep = 0.0): MysqlBinaries {
-        $stub = $this->tmp.'/mysqld';
-        file_put_contents($stub, '#!'.PHP_BINARY."\n<?php\n".'$sleep = '.var_export($sleep, true).';'.<<<'PHP'
-
-            foreach ($argv as $arg) {
-                if (preg_match('/^--(port|log-error)=(.*)$/', $arg, $m)) { $opt[$m[1]] = $m[2]; }
-            }
-            usleep((int) ($sleep * 1e6));
-            $say = fn (string $line) => file_put_contents($opt['log-error'], $line."\n", FILE_APPEND);
-            $server = @stream_socket_server('tcp://127.0.0.1:'.$opt['port']);
-            if ($server === false) {
-                $say("[ERROR] [MY-010262] [Server] Can't start server: Bind on TCP/IP port: Address already in use");
-                $say('[ERROR] [MY-010257] [Server] Do you already have another mysqld server running on port: '.$opt['port'].' ?');
-                exit(1);
-            }
-            $say("[System] [MY-010931] [Server] mysqld: ready for connections. Version: '8.4.0'  socket: ''  port: ".$opt['port'].'  MySQL.');
-            while (true) { @stream_socket_accept($server, 1); }
-            PHP);
-        chmod($stub, 0755);
-
-        return new MysqlBinaries($stub, $stub);
-    };
+    $this->fakeMysqld = fn (float $sleep = 0.0): MysqlBinaries => FakeMysqld::write($this->tmp, $sleep);
 
     /** @param list<int>|null $ports handed out in order; null = the server's own pick */
     $this->tcpServer = function (MysqlBinaries $binaries, ?array $ports = null): MysqldServer {
@@ -182,21 +160,16 @@ describe('a mysqld that may not be signalled', function () {
     // AppArmor confines /usr/sbin/mysqld: from inside a sandbox every kill() is refused.
     beforeEach(function () {
         $this->signals = [];
-        $this->refuse = function ($process, int $signal): bool {
+        MysqldServer::installTestSignal(function ($process, int $signal): bool {
             $this->signals[] = $signal;
             $this->unkillable = $process;
 
             return false;
-        };
-        $this->start = function (): MysqldServer {
-            $server = MysqldServer::tcp(($this->fakeMysqld)(), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log, signal: $this->refuse);
-            $server->start();
-
-            return $server;
-        };
+        });
     });
 
     afterEach(function () {
+        MysqldServer::installTestSignal(null);
         if (isset($this->unkillable)) {
             proc_terminate($this->unkillable, 9);
             proc_close($this->unkillable);
@@ -204,7 +177,8 @@ describe('a mysqld that may not be signalled', function () {
     });
 
     it('is given up on at once, by pid and with the way out', function () {
-        $server = ($this->start)();
+        $server = MysqldServer::tcp(($this->fakeMysqld)(), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log);
+        $server->start();
         $started = microtime(true);
         $message = '';
 
@@ -228,7 +202,7 @@ describe('a mysqld that may not be signalled', function () {
     it('does not hold up a command that ran out of time', function () {
         file_put_contents($this->tmp.'/stuck', "#!/bin/sh\nexec sleep 949\n");
         chmod($this->tmp.'/stuck', 0755);
-        $server = MysqldServer::tcp(new MysqlBinaries($this->tmp.'/stuck', '/a'), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log, signal: $this->refuse);
+        $server = MysqldServer::tcp(new MysqlBinaries($this->tmp.'/stuck', '/a'), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log);
         $started = microtime(true);
 
         expect(fn () => $server->initialize(1))->toThrow(RuntimeException::class, 'WARP_DB_MYSQLD')

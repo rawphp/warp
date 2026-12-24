@@ -30,14 +30,13 @@ final class MysqldServer
     /** Size of the error log when the current mysqld was spawned; it is appended to across starts. */
     private int $logOffset = 0;
 
-    /** @var Closure(resource, int): bool */
-    private readonly Closure $signal;
+    /** @var (Closure(resource, int): bool)|null */
+    private static ?Closure $testSignal = null;
 
     /**
      * @param  string|null  $tmpdir  mysqld's --tmpdir; null leaves it to mysqld
      * @param  bool  $tcp  set only by {@see tcp()}
      * @param  (Closure(): int)|null  $pickPort  needed when $tcp
-     * @param  (Closure(resource, int): bool)|null  $signal  test seam; null sends real signals
      */
     public function __construct(
         private readonly MysqlBinaries $binaries,
@@ -47,10 +46,7 @@ final class MysqldServer
         private readonly ?string $tmpdir = null,
         private readonly bool $tcp = false,
         private readonly ?Closure $pickPort = null,
-        ?Closure $signal = null,
     ) {
-        $this->signal = $signal ?? proc_terminate(...);
-
         // macOS caps sun_path at 104 bytes; fail loudly here, not deep inside mysqld.
         if (strlen($this->socket) > 100) {
             throw new RuntimeException(
@@ -64,7 +60,6 @@ final class MysqldServer
      * stats its temp directory at start, and aborts when TMPDIR (or /tmp) is closed.
      *
      * @param  (Closure(): int)|null  $pickPort  test seam; null picks a free port
-     * @param  (Closure(resource, int): bool)|null  $signal  test seam; null sends real signals
      */
     public static function tcp(
         MysqlBinaries $binaries,
@@ -72,9 +67,18 @@ final class MysqldServer
         string $tmpdir,
         string $errorLog,
         ?Closure $pickPort = null,
-        ?Closure $signal = null,
     ): self {
-        return new self($binaries, $datadir, '', $errorLog, $tmpdir, true, $pickPort ?? self::freePort(...), $signal);
+        return new self($binaries, $datadir, '', $errorLog, $tmpdir, true, $pickPort ?? self::freePort(...));
+    }
+
+    /**
+     * @internal Install a test-only stand-in for sending signals. Not part of the public package API.
+     *
+     * @param  (Closure(resource, int): bool)|null  $signal  returns whether the signal was delivered
+     */
+    public static function installTestSignal(?Closure $signal): void
+    {
+        self::$testSignal = $signal;
     }
 
     /** Path of the Unix socket; empty in TCP mode. */
@@ -180,7 +184,7 @@ final class MysqldServer
         $this->process = null;
 
         // A refused signal will not be obeyed later: only a delivered one is worth waiting for.
-        $sent = ($this->signal)($process, 15);
+        $sent = self::signal($process, 15);
 
         if (self::exited($process, $sent ? $timeoutSeconds : 0)) {
             proc_close($process);
@@ -201,7 +205,7 @@ final class MysqldServer
      */
     private function kill($process, string $name): void
     {
-        $sent = ($this->signal)($process, 9);
+        $sent = self::signal($process, 9);
 
         if (! self::exited($process, $sent ? self::KILL_SETTLE_SECONDS : 0)) {
             throw new RuntimeException(
@@ -211,6 +215,16 @@ final class MysqldServer
         }
 
         proc_close($process);
+    }
+
+    /**
+     * Whether the signal was delivered.
+     *
+     * @param  resource  $process
+     */
+    private static function signal($process, int $signal): bool
+    {
+        return self::$testSignal === null ? proc_terminate($process, $signal) : (self::$testSignal)($process, $signal);
     }
 
     /**
