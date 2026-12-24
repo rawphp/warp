@@ -8,6 +8,7 @@ use RawPHP\Warp\Db\MysqlBinaries;
 use RawPHP\Warp\Db\WorkerOwnerLock;
 use RawPHP\Warp\Db\WorkerRuntime;
 use RawPHP\Warp\Support\Dirs;
+use RawPHP\Warp\Support\ProcessProbe;
 
 /**
  * Sandboxed commands share <app>/.warp/run but not a pid namespace, so a pid one
@@ -104,3 +105,62 @@ it('has a TCP worker hold its lock for as long as it lives, and a socket worker 
     expect(file_get_contents($this->tmp.'/seen'))->toBe($tcp ? 'held' : 'none')
         ->and(glob($this->tmp.'/run/w*'))->toBe([]);
 })->with(['TCP mode' => [true], 'socket mode' => [false]]);
+
+it('keeps the lock held for as long as a child that inherited it runs', function () {
+    $dir = ($this->workerDir)(getmypid());
+    $lock = WorkerOwnerLock::hold($dir);
+    $child = proc_open(['sleep', '948'], [], $pipes);
+
+    try {
+        fclose($lock); // as the kernel does for a worker that was killed
+
+        expect(WorkerOwnerLock::ownerGone($dir))->not->toBeTrue();
+    } finally {
+        proc_terminate($child, 9);
+        proc_close($child);
+    }
+
+    expect(WorkerOwnerLock::ownerGone($dir))->toBeTrue();
+});
+
+it('stops the mysqld of a killed worker before it deletes the files under it', function () {
+    Dirs::ensure($this->tmp.'/golden');
+    file_put_contents($this->tmp.'/golden/ibdata1', 'golden');
+    file_put_contents($this->tmp.'/mysqld', '#!'.PHP_BINARY."\n<?php\n".<<<'PHP'
+        foreach ($argv as $arg) {
+            if (preg_match('/^--(port|log-error|pid-file)=(.*)$/', $arg, $m)) { $opt[$m[1]] = $m[2]; }
+        }
+        $server = stream_socket_server('tcp://127.0.0.1:'.$opt['port']);
+        file_put_contents($opt['pid-file'], getmypid());
+        file_put_contents($opt['log-error'], "mysqld: ready for connections. Version: '8.4.0'  socket: ''  port: ".$opt['port']."  MySQL.\n");
+        while (true) { @stream_socket_accept($server, 1); }
+        PHP);
+    chmod($this->tmp.'/mysqld', 0755);
+    $worker = proc_open([PHP_BINARY, '-r', <<<'PHP'
+        [, $autoload, $tmp] = $argv;
+        require $autoload;
+        $worker = RawPHP\Warp\Db\WorkerRuntime::provision(
+            $tmp.'/run', new RawPHP\Warp\Db\MysqlBinaries($tmp.'/mysqld', ''),
+            new RawPHP\Warp\Db\CopyOnWriteCloner, $tmp.'/golden', tcp: true,
+        );
+        echo $worker->workerDir(), "\n";
+        sleep(60);
+        PHP, '--', dirname(__DIR__, 3).'/vendor/autoload.php', $this->tmp], [1 => ['pipe', 'w']], $pipes);
+    $dir = trim((string) fgets($pipes[1]));
+    proc_terminate($worker, 9);
+    proc_close($worker);
+    $mysqld = (int) @file_get_contents($dir.'/datadir/warp-mysqld.pid');
+
+    try {
+        expect($mysqld)->toBeGreaterThan(0)
+            ->and(ProcessProbe::alive($mysqld))->toBeTrue();
+        ($this->age)($dir);
+
+        DeadWorkerSweep::run($this->tmp.'/run');
+
+        expect(ProcessProbe::alive($mysqld))->toBeFalse()
+            ->and(is_dir($dir))->toBeFalse();
+    } finally {
+        ProcessProbe::signal($mysqld, 9);
+    }
+});
