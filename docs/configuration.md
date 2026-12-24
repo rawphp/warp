@@ -118,7 +118,7 @@ The throwaway `mysqld` has a `root` user without a password. In both modes any u
 <a id="build-target"></a>
 #### Build target
 
-On a Unix socket `DB_SOCKET` alone decides which server `migrate --force` reaches. In TCP mode the app's own config does, so before the build Warp runs a separate process with the build's environment and directory. It boots `bootstrap/app.php`, reads the connection (and the one named by `--database`, or the app's default) and checks its host, port, `url`, `unix_socket`, and every `read`, `write` and `direct` entry. It reads config and opens no connection of its own.
+On a Unix socket `DB_SOCKET` alone decides which server `migrate --force` reaches. In TCP mode the app's own config does, so before the build Warp runs a separate process with the build's environment and directory. It boots `bootstrap/app.php` under the test application's base path (`$app->basePath()`), reads the connection (and the one named by `--database`, or the app's default) and checks its host, port, `url`, `unix_socket`, and every `read`, `write` and `direct` entry. An sqlite connection is refused, because the build would migrate its file. It reads config and opens no connection of its own.
 
 If any of them leads anywhere but Warp's `mysqld`, or the app does not boot, the run stops with an error and nothing is migrated. See [the snapshot build would not run on Warp's own mysqld](troubleshooting.md#build-target).
 

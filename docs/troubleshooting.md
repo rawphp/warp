@@ -102,9 +102,9 @@ Copy it again after a MySQL upgrade. The error names the pid of the `mysqld` tha
 <a id="build-target"></a>
 ### `the snapshot build would not run on Warp's own mysqld`
 
-**Cause:** In TCP mode the connection's `url`, a `read` / `write` / `direct` entry, a hard-coded `host` or `port`, or a cached config leads to another server. The error names the connection and the address. Warp stopped before the build, so nothing was migrated there.
+**Cause:** In TCP mode the connection's `url`, a `read` / `write` / `direct` entry, a hard-coded `host` or `port`, or a cached config leads to another server, or the app's default connection is another one, such as an sqlite file. The error names the connection and the address or file. Warp stopped before the build, so nothing was migrated there.
 
-**Fix:** Take every host and port from `DB_HOST` and `DB_PORT`, and any `url` from `DB_URL`. If the config uses other variables, set them in `warp.db.build_env`:
+**Fix:** Take every host and port from `DB_HOST` and `DB_PORT`, any `url` from `DB_URL`, and `database.default` from `DB_CONNECTION` (or name the connection in `warp.db.build_command` with `--database=mysql`). If the config uses other variables, set them in `warp.db.build_env`:
 
 ```php
 'build_env' => ['MYSQL_URL' => '', 'DB_WRITE_HOST' => '127.0.0.1'],
@@ -114,9 +114,9 @@ If the config is cached, run `php artisan config:clear`. Where Unix sockets work
 
 ### `cannot tell which server the snapshot build would use in TCP mode`
 
-**Cause:** Before a TCP build Warp boots `bootstrap/app.php` from the current directory to read the connection. That file is missing, or the app failed or exited while it booted. The error ends with what the app printed.
+**Cause:** Before a TCP build Warp boots `bootstrap/app.php` under the test application's base path (`$app->basePath()`) to read the connection. The directory you run the tests from does not matter. That file is missing, or the app failed or exited while it booted. The error ends with what the app printed.
 
-**Fix:** Run the tests from the app's root, and fix the boot error shown. The same error would stop `php artisan migrate`.
+**Fix:** Fix the boot error shown; it would also stop `php artisan migrate` in that directory. If the file is missing, the application your `createClassicApplication()` returns has a base path that is no Laravel app, as a package's Testbench application can. Make its base path the root of a real Laravel app that contains `bootstrap/app.php`.
 
 ### `golden build database … has no tables` or `produced no schema directory`
 
