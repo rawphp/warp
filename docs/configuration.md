@@ -107,7 +107,7 @@ Without `unix_socket`, the build can target the wrong socket (or fail under `--p
 Some sandboxes let no program create a Unix socket and keep `/tmp` read-only. When creating a Unix socket fails, or with `WARP_DB_TCP=1`, Warp does this instead:
 
 - The golden build and every worker start `mysqld` on `127.0.0.1` with a free port and no Unix socket. If another process takes the port first, the worker tries another.
-- The rewired connection gets `host` `127.0.0.1`, that `port` and an empty `unix_socket`. Its `url`, `read` and `write` keys are dropped, because each would send queries to some other server.
+- The rewired connection gets `host` `127.0.0.1`, that `port` and an empty `unix_socket`. Its `url`, `read`, `write` and `direct` keys are dropped, because each would send queries to some other server.
 - Runtime files, the build log and the slot files default to `{app}/.warp/run`. It is ignored by git with the rest of `.warp/`. `mysqld` keeps its temp files in its own worker directory.
 - `max_servers` counts per checkout, because each checkout has its own slots directory. Set `WARP_DB_SLOTS_DIR` to one shared directory for a machine-wide limit.
 

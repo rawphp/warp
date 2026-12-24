@@ -126,8 +126,9 @@ final class SnapshotDatabaseManager
 
         if ($this->config->tcp) {
             // Laravel lets each of these override host and port. A socket beats them
-            // all, but on TCP they would lead the tests to a real server.
-            unset($settings['url'], $settings['read'], $settings['write']);
+            // all, but on TCP they would lead the tests to a real server. The build
+            // target check does not stand in for this: it runs only when a build does.
+            unset($settings['url'], $settings['read'], $settings['write'], $settings['direct']);
         }
 
         $repository->set("database.connections.{$connection}", array_merge(
