@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Added
+
+- **`WARP_DB_TCP`** — `1` runs every throwaway mysqld on `127.0.0.1` with a
+  free port and no Unix socket, `0` forces the socket. The build command then
+  gets `DB_HOST` and `DB_PORT`, so the test connection must read them. Warp
+  checks that first: if a `url`, a `read` / `write` / `direct` entry, a hard-coded
+  host, a cached config or another default connection leads the build to any
+  other server or to an sqlite file, it stops with an error and migrates
+  nothing. On a Unix socket there is still no such check.
+- **`WARP_DB_SLOTS_DIR`** — overrides `warp.db.slots_dir`.
+
+### Fixed
+
+- **`WARP_DB=1` in sandboxes without Unix sockets** — with `WARP_DB_TCP`
+  unset, Warp uses TCP mode where creating a Unix socket fails (Claude Code's
+  Linux sandbox, for one). Where AppArmor confines `/usr/sbin/mysqld`, as on
+  Ubuntu, such a sandbox also needs `WARP_DB_MYSQLD` to point at a copy of
+  `mysqld` outside `/usr/sbin` (see `docs/troubleshooting.md`). In TCP mode the
+  runtime directory defaults to `.warp/run` in the app and the slots to a folder
+  inside it, so nothing needs a writable `/tmp`. Everywhere else the flags,
+  paths and defaults are those of 0.8.0.
+- **A `mysqld` that cannot be signalled no longer hangs the run** — Warp waited
+  forever for it to exit. It now finds out while `mysqld` starts, and fails with
+  an error that names the pid and `WARP_DB_MYSQLD`. Later tests in the process
+  fail at once with the same error instead of leaving one more `mysqld` each.
+  When a snapshot build failed first, the error tells both.
+- **Failed snapshot builds no longer pile up on disk** — a build first deletes
+  what earlier builds left behind, also those of another version of the schema.
+  It leaves alone a snapshot that another process is building at that moment.
+
 ## 0.8.0 - 2026-12-21
 
 ### Added

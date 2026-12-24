@@ -60,7 +60,7 @@ Optional harness: `bench/parity.sh` (classic vs warm junit-style comparison). Ga
 
 ## Snapshot DB (optional)
 
-`WARP_DB=1` is a separate switch. It provisions a **golden** MySQL data directory (content-addressed under `.warp/snapshots/` by default), then gives each worker a copy-on-write clone and a throwaway `mysqld` on a private unix socket. Per-test DB isolation still uses your normal Laravel testing traits; the snapshot removes the heavy migrate/seed fixed cost per worker.
+`WARP_DB=1` is a separate switch. It provisions a **golden** MySQL data directory (content-addressed under `.warp/snapshots/` by default), then gives each worker a copy-on-write clone and a throwaway `mysqld` on a private unix socket (or on a loopback port of its own where Unix sockets are blocked). Per-test DB isolation still uses your normal Laravel testing traits; the snapshot removes the heavy migrate/seed fixed cost per worker.
 
 Requires MySQL 8 binaries and a `mysql` driver test connection. See [Configuration](configuration.md) and [Usage](usage.md).
 

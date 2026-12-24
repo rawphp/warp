@@ -18,7 +18,9 @@ Other env:
 |----------|-----------------|
 | `WARP_TIMINGS_DIR` | `.warp/timings` if unset or empty |
 | `WARP_DB_SNAPSHOT_DIR` | else `config('warp.db.snapshot_dir')`, else `{app}/.warp/snapshots` |
-| `WARP_DB_RUNTIME_DIR` | else `config('warp.db.runtime_dir')`, else `/tmp/warp-db` |
+| `WARP_DB_RUNTIME_DIR` | else `config('warp.db.runtime_dir')`, else `/tmp/warp-db` (`{app}/.warp/run` in TCP mode) |
+| `WARP_DB_SLOTS_DIR` | else `config('warp.db.slots_dir')`, else `/tmp/warp-db-slots` (`slots` in the runtime dir in TCP mode) |
+| `WARP_DB_TCP` | `1` = each `mysqld` on a loopback port, `0` = on a Unix socket. Unset or empty: the port only when creating a Unix socket fails. Any other value is an error. See [TCP mode](#tcp-mode) |
 | `WARP_DB_MYSQLD` | else `config('warp.db.mysqld')`, else PATH discovery |
 | `WARP_DB_MAX_SERVERS` | else `config('warp.db.max_servers')`, else one per CPU core (or no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count); `0` = no limit |
 | `WARP_STRICT_ROOT` | Off unless set to a non-empty value other than `0` |
@@ -77,26 +79,52 @@ Read in `SnapshotConfig::fromApplication`. The package does not ship a Laravel s
 | `database` | that connection’s `database` | Schema name baked into the snapshot |
 | `hash_paths` | `{base}/database/migrations`, `{base}/database/seeders` | Paths whose contents key the golden snapshot |
 | `build_command` | `[PHP_BINARY, 'artisan', 'migrate', '--force']` | Command that builds schema (array form in config) |
-| `build_env` | `[]` | Extra env for the build; wins over injected `DB_*` |
+| `build_env` | `[]` | Extra env for the build; wins over injected `DB_*`. In TCP mode it cannot take the build to another server ([build target](#build-target)) |
 | `snapshot_dir` | `.warp/snapshots` under app base | Golden cache (overridable by `WARP_DB_SNAPSHOT_DIR`) |
-| `runtime_dir` | `/tmp/warp-db` | Clones and sockets (overridable by `WARP_DB_RUNTIME_DIR`) |
+| `runtime_dir` | `/tmp/warp-db`; `.warp/run` under app base in TCP mode | Clones and sockets (overridable by `WARP_DB_RUNTIME_DIR`) |
 | `mysqld` | auto-discovered | `mysqld` binary (overridable by `WARP_DB_MYSQLD`) |
-| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine (overridable by `WARP_DB_MAX_SERVERS`; `0` = no limit). The default is no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count |
-| `slots_dir` | `/tmp/warp-db-slots` | Lock files behind `max_servers`; shared by every checkout, so leave it alone unless you want separate budgets |
+| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine, or per checkout in TCP mode unless `WARP_DB_SLOTS_DIR` is shared (overridable by `WARP_DB_MAX_SERVERS`; `0` = no limit). The default is no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count |
+| `slots_dir` | `/tmp/warp-db-slots`; `slots` in the runtime dir in TCP mode | Lock files behind `max_servers` (overridable by `WARP_DB_SLOTS_DIR`). Checkouts that share the directory share the budget |
 
-### Required host wiring for sockets
+### Required host wiring
 
-The golden build runs as a subprocess with `DB_CONNECTION`, `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` injected toward the golden build `mysqld`. Other parent-process `DB_*` values (for example `DB_HOST` / `DB_PORT`) are inherited unless overridden in `warp.db.build_env`. The connection named by `warp.db.connection` must read the socket from env:
+The golden build runs as a subprocess with `DB_CONNECTION`, `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` injected toward the golden build `mysqld`. Other parent-process `DB_*` values (for example `DB_HOST` / `DB_PORT`) are inherited unless overridden in `warp.db.build_env`. In [TCP mode](#tcp-mode) `DB_HOST` and `DB_PORT` are injected too, and `DB_SOCKET`, `DB_URL` and `DATABASE_URL` are empty. The connection named by `warp.db.connection` must read these from env:
 
 ```php
 // config/database.php — connection used for tests / warp.db.connection
 'mysql' => [
     // ...
+    'host' => env('DB_HOST', '127.0.0.1'), // TCP mode, with the port
+    'port' => env('DB_PORT', '3306'),
     'unix_socket' => env('DB_SOCKET', ''),
 ],
 ```
 
-Without this, the build can target the wrong socket (or fail under `--parallel` with `SQLSTATE[HY000] [2002] No such file or directory`).
+Without `unix_socket`, the build can target the wrong socket (or fail under `--parallel` with `SQLSTATE[HY000] [2002] No such file or directory`).
+
+### TCP mode
+
+Some sandboxes let no program create a Unix socket and keep `/tmp` read-only. When creating a Unix socket fails, or with `WARP_DB_TCP=1`, Warp does this instead:
+
+- The golden build and every worker start `mysqld` on `127.0.0.1` with a free port and no Unix socket. If another process takes the port first, the worker tries another.
+- The rewired connection gets `host` `127.0.0.1`, that `port` and an empty `unix_socket`. Its `url`, `read`, `write` and `direct` keys are dropped, because each would send queries to some other server.
+- Runtime files, the build log and the slot files default to `{app}/.warp/run`. It is ignored by git with the rest of `.warp/`. `mysqld` keeps its temp files in its own worker directory.
+- `max_servers` counts per checkout, because each checkout has its own slots directory. Set `WARP_DB_SLOTS_DIR` to one shared directory for a machine-wide limit.
+
+Where AppArmor confines `/usr/sbin/mysqld`, a sandboxed Warp also needs `WARP_DB_MYSQLD` to point at a copy of `mysqld` outside `/usr/sbin`: see [`mysqld` cannot be stopped inside a sandbox](troubleshooting.md#mysqld-copy).
+
+The throwaway `mysqld` has a `root` user without a password. In both modes any user on the same machine can connect to it while the tests run: `mysqld` lets every user connect to its socket file, and with the usual umask the directories around it are open too. Keep real data out of it.
+
+<a id="build-target"></a>
+#### Build target
+
+On a Unix socket Warp does not check which server `migrate --force` reaches. `DB_SOCKET` leads it to Warp's `mysqld` only if the build uses a connection that takes its `unix_socket` from there. With another default connection, a `url` or `read` / `write` entry that names its own socket, an sqlite `url` or a cached config, the build migrates that server or file. Warp then fails with [`golden build database … has no tables` or `produced no schema directory`](troubleshooting.md#no-tables), but only after the build.
+
+In TCP mode a host or port anywhere in the app's config is enough to lead the build elsewhere, so before the build Warp runs a separate process with the build's environment and directory. It boots `bootstrap/app.php` under the test application's base path (`$app->basePath()`), reads the connection (and the one named by `--database`, or the app's default) and checks its host, port, `url`, `unix_socket`, and every `read`, `write` and `direct` entry. An sqlite connection is refused, because the build would migrate its file. It reads config and opens no connection of its own.
+
+If any of them leads anywhere but Warp's `mysqld`, or the app does not boot, the run stops with an error and nothing is migrated. See [the snapshot build would not run on Warp's own mysqld](troubleshooting.md#build-target).
+
+The check covers the connection's config. A migration or a build command that connects to some other server by itself is not covered, in either mode.
 
 ## Timing extension (PHPUnit)
 

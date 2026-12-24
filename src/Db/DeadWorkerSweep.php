@@ -28,6 +28,18 @@ final class DeadWorkerSweep
                 continue;
             }
 
+            $ownerGone = WorkerOwnerLock::ownerGone($dir);
+
+            if ($ownerGone === true) {
+                Dirs::delete($dir); // whatever runs under its pids now is not ours to signal
+
+                continue;
+            }
+
+            if ($ownerGone === false) {
+                continue;
+            }
+
             $owner = (int) @file_get_contents($dir.'/owner.pid');
 
             if ($owner > 0 && ProcessProbe::alive($owner)) {

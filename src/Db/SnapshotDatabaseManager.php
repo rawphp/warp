@@ -18,6 +18,9 @@ final class SnapshotDatabaseManager
 {
     private static ?self $instance = null;
 
+    /** Set once this process could not stop a mysqld: every later {@see apply()} would leave one more behind. */
+    private static ?UnstoppableMysqld $unstoppable = null;
+
     private function __construct(
         private readonly SnapshotConfig $config,
         private WorkerRuntime $worker,
@@ -26,7 +29,16 @@ final class SnapshotDatabaseManager
     /** Provision once per process, then point $app's connection at the clone. */
     public static function apply(Application $app): void
     {
-        self::$instance ??= self::boot($app);
+        if (self::$unstoppable !== null) {
+            throw self::$unstoppable;
+        }
+
+        try {
+            self::$instance ??= self::boot($app);
+        } catch (\Throwable $e) {
+            throw self::remember($e);
+        }
+
         self::$instance->applyConnectionConfig($app);
     }
 
@@ -60,7 +72,7 @@ final class SnapshotDatabaseManager
 
             self::$instance = null;
 
-            throw $e;
+            throw self::remember($e);
         }
 
         $self->applyConnectionConfig($app);
@@ -74,9 +86,20 @@ final class SnapshotDatabaseManager
 
         try {
             self::$instance->worker->shutdown();
+        } catch (\Throwable $e) {
+            throw self::remember($e);
         } finally {
             self::$instance = null;
         }
+    }
+
+    /**
+     * What to throw for $e. A mysqld that cannot be stopped comes first, also when
+     * the clean-up after it failed too, as it can under a mysqld that keeps running.
+     */
+    private static function remember(\Throwable $e): \Throwable
+    {
+        return (self::$unstoppable = UnstoppableMysqld::behind($e)) ?? $e;
     }
 
     private static function boot(Application $app): self
@@ -89,10 +112,10 @@ final class SnapshotDatabaseManager
         $key = SnapshotKey::compute($config->hashPaths, $binaries->version(), $config->database, $config->buildCommand);
 
         if (! $store->exists($key)) {
-            (new GoldenSnapshotBuilder($binaries, $store))->build(
+            (new GoldenSnapshotBuilder($binaries, $store, $config->tcp))->build(
                 $key,
                 $config->database,
-                static fn (string $socket, string $database) => SnapshotBuildRunner::run($config, $socket, $database),
+                static fn (string $socket, string $database, ?int $port = null) => SnapshotBuildRunner::run($config, $socket, $database, $port),
             );
         }
 
@@ -106,6 +129,7 @@ final class SnapshotDatabaseManager
             $cloner,
             $store->datadir($key),
             ServerSlot::take($config->maxServers, $config->slotsDir),
+            $config->tcp,
         );
 
         register_shutdown_function(static function (): void {
@@ -121,10 +145,21 @@ final class SnapshotDatabaseManager
         $connection = $this->config->connection;
         $repository = $app->make('config');
 
+        $settings = (array) $repository->get("database.connections.{$connection}");
+
+        if ($this->config->tcp) {
+            // Laravel lets each of these override host and port. A socket beats them
+            // all, but on TCP they would lead the tests to a real server. The build
+            // target check does not stand in for this: it runs only when a build does.
+            unset($settings['url'], $settings['read'], $settings['write'], $settings['direct']);
+        }
+
         $repository->set("database.connections.{$connection}", array_merge(
-            (array) $repository->get("database.connections.{$connection}"),
+            $settings,
             [
-                'host' => 'localhost',
+                ...($this->config->tcp
+                    ? ['host' => '127.0.0.1', 'port' => $this->worker->port()]
+                    : ['host' => 'localhost']),
                 'unix_socket' => $this->worker->socket(),
                 'database' => $this->config->database,
                 'username' => 'root',

@@ -33,9 +33,11 @@ Truthy values for mode flags: `1`, `on`, `true` (see `WarpMode` in source).
 | `WARP_TIMINGS` | Record per-test durations (requires Timing extension registered) |
 | `WARP_TIMINGS_DIR` | Directory for timing artifacts (default `.warp/timings`) |
 | `WARP_DB_SNAPSHOT_DIR` | Golden snapshot cache directory |
-| `WARP_DB_RUNTIME_DIR` | Clone + socket directory (keep short; default `/tmp/warp-db`) |
+| `WARP_DB_RUNTIME_DIR` | Clone + socket directory (keep short; default `/tmp/warp-db`, or `.warp/run` in TCP mode) |
+| `WARP_DB_SLOTS_DIR` | Lock files behind `WARP_DB_MAX_SERVERS` (default `/tmp/warp-db-slots`, or `slots` in the runtime directory in TCP mode) |
+| `WARP_DB_TCP` | `1` = each `mysqld` on a loopback port, `0` = on a Unix socket; unset picks the port only where a Unix socket cannot be created ([TCP mode](configuration.md#tcp-mode)) |
 | `WARP_DB_MYSQLD` | Path to `mysqld` if not on `PATH` |
-| `WARP_DB_MAX_SERVERS` | Worker mysqlds allowed at once across the machine (default one per CPU core, or no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count; `0` = no limit). Workers over it wait |
+| `WARP_DB_MAX_SERVERS` | Worker mysqlds allowed at once across the machine, or per checkout in TCP mode unless `WARP_DB_SLOTS_DIR` is shared (default one per CPU core, or no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count; `0` = no limit). Workers over it wait |
 | `WARP_STRICT_ROOT` | Any non-empty value other than `0`: hard-fail `warp shard` on timings root mismatch even when relative keys still match |
 
 Diagnostic (development): `WARP_TRACE_BASE_RESOLVE`, `WARP_SENTINEL_BASE_INSTANCES` — optional probes in the warm factory; not required for normal use.
@@ -65,7 +67,7 @@ it('needs isolation', function () {
 
 ## Snapshot DB runs
 
-Requirements: MySQL 8 (`mysqld`, `mysqladmin`), test connection driver `mysql`, and host config that honours `DB_SOCKET` (see [Configuration](configuration.md)).
+Requirements: MySQL 8 (`mysqld`, `mysqladmin`), test connection driver `mysql`, and host config that honours `DB_SOCKET`, `DB_HOST` and `DB_PORT` (see [Configuration](configuration.md)).
 
 ```bash
 WARP_MODE=1 WARP_DB=1 ./vendor/bin/pest --parallel

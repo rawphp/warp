@@ -7,7 +7,7 @@ Symptom-first fixes for install, warm mode, hermeticity, snapshot DB, and timing
 1. Confirm the trait is on the base TestCase and cold boot lives in `createClassicApplication()` only.
 2. Confirm whether `WARP_MODE` / `WARP_DB` / `WARP_TIMINGS` are set in the failing command (`1`, `on`, or `true`).
 3. Re-run the same filter **without** `WARP_MODE` — classic vs warm splits many bugs immediately.
-4. For DB issues, confirm driver is `mysql` and `unix_socket` => `env('DB_SOCKET', '')` on the test connection.
+4. For DB issues, confirm driver is `mysql` and `unix_socket` => `env('DB_SOCKET', '')` on the test connection (in [TCP mode](configuration.md#tcp-mode), `host` and `port` from `DB_HOST` and `DB_PORT`).
 5. For shard/CI issues, confirm the same Warp version and the same timings artifact on every node; run `warp merge` after recording.
 
 ## Symptoms
@@ -73,6 +73,65 @@ Symptom-first fixes for install, warm mode, hermeticity, snapshot DB, and timing
 ```
 
 on the connection Warp rewires. Do not hardcode a host socket path for that connection during snapshot runs.
+
+### `mysqld` does not start inside a sandbox
+
+**Cause:** The sandbox blocks Unix sockets, or `/tmp` is read-only. Warp switches to [TCP mode](configuration.md#tcp-mode) by itself in the first case, unless `WARP_DB_TCP=0` or a configured `runtime_dir` / `slots_dir` points at a closed directory. It does not detect the second case alone.
+
+**Fix:** Set `WARP_DB_TCP=1`, and unset the configured directories or point `WARP_DB_RUNTIME_DIR` and `WARP_DB_SLOTS_DIR` at writable ones. Where AppArmor confines `/usr/sbin/mysqld`, `WARP_DB_MYSQLD` must also point at a copy: see the next entry.
+
+<a id="mysqld-copy"></a>
+### `cannot stop … it refuses signals` or `… still running after SIGKILL` (`mysqld` in a sandbox)
+
+**Cause:** AppArmor confines `/usr/sbin/mysqld` (Ubuntu's MySQL package installs `/etc/apparmor.d/usr.sbin.mysqld`), and that profile takes signals only from unconfined programs. A sandbox such as Claude Code's on Linux is itself confined, so every signal Warp sends is refused. Warp finds out while `mysqld` starts. Every later test in that process then fails with the same error, without starting another `mysqld`.
+
+**Fix:** The profile goes by path, so run a copy from outside `/usr/sbin`. `mysqld` looks for its plugins and messages relative to its own `bin` directory, so copy those too. Once per checkout, from the app's root (paths of the Debian and Ubuntu packages, about 75 MB):
+
+```bash
+dir="$PWD/.warp/mysql"
+mkdir -p "$dir/bin" "$dir/lib/mysql" "$dir/share"
+cp /usr/sbin/mysqld "$dir/bin/"
+cp -r /usr/lib/mysql/plugin "$dir/lib/mysql/"
+cp -r /usr/share/mysql "$dir/share/"
+
+WARP_DB=1 WARP_DB_MYSQLD="$dir/bin/mysqld" ./vendor/bin/pest --parallel
+```
+
+Copy it again after a MySQL upgrade. The error names the pid of the `mysqld` that is still running; stop it from outside the sandbox if it outlives it.
+
+<a id="build-target"></a>
+### `the snapshot build would not run on Warp's own mysqld`
+
+**Cause:** In TCP mode the connection's `url`, a `read` / `write` / `direct` entry, a hard-coded `host` or `port`, or a cached config leads to another server, or the app's default connection is another one, such as an sqlite file. The error names the connection and the address or file. Warp stopped before the build, so nothing was migrated there.
+
+**Fix:** Take every host and port from `DB_HOST` and `DB_PORT`, any `url` from `DB_URL`, and `database.default` from `DB_CONNECTION` (or name the connection in `warp.db.build_command` with `--database=mysql`). If the config uses other variables, set them in `warp.db.build_env`:
+
+```php
+'build_env' => ['MYSQL_URL' => '', 'DB_WRITE_HOST' => '127.0.0.1'],
+```
+
+If the config is cached, run `php artisan config:clear`.
+
+`WARP_DB_TCP=0` is no general way out. On a Unix socket Warp does not check the target, so the build can migrate the very server or file that was just refused. It helps only when all of this is true:
+
+- Unix sockets work on the machine.
+- The error names Warp's own connection (`warp.db.connection`), and its `unix_socket` comes from `DB_SOCKET`.
+- What leads elsewhere is a MySQL host or port: the connection's own, or one in its `url`, `read`, `write` or `direct`. An entry with a `unix_socket` of its own still goes there.
+
+Do not use it when the default connection is another one, when an sqlite file was refused, or when the config is cached. `DB_SOCKET` does not steer the build there, and it would migrate that server or file.
+
+### `cannot tell which server the snapshot build would use in TCP mode`
+
+**Cause:** Before a TCP build Warp boots `bootstrap/app.php` under the test application's base path (`$app->basePath()`) to read the connection. The directory you run the tests from does not matter. That file is missing, or the app failed or exited while it booted. The error ends with what the app printed.
+
+**Fix:** Fix the boot error shown; it would also stop `php artisan migrate` in that directory. If the file is missing, the application your `createClassicApplication()` returns has a base path that is no Laravel app, as a package's Testbench application can. Make its base path the root of a real Laravel app that contains `bootstrap/app.php`.
+
+<a id="no-tables"></a>
+### `golden build database … has no tables` or `produced no schema directory`
+
+**Cause:** The build command migrated some other server, because the connection does not read the injected `DB_*` variables, the app's default connection is another one, or the config is cached. On a Unix socket Warp finds this out only after the build, so look at what that server or file now holds.
+
+**Fix:** Wire `unix_socket`, `host` and `port` as in [Required host wiring](configuration.md#required-host-wiring), take `database.default` from `DB_CONNECTION`, and run `php artisan config:clear`.
 
 ### `mysqld not found`
 
