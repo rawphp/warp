@@ -9,5 +9,5 @@ factory:
     - composer validate --strict
     - ./vendor/bin/pint --test
     - ./vendor/bin/pest
-  limits: { minutes: 90, gate_retries: 2 }
+  limits: { minutes: 600, gate_retries: 2 }
   autonomy: pr
