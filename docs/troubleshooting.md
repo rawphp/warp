@@ -110,7 +110,15 @@ Copy it again after a MySQL upgrade. The error names the pid of the `mysqld` tha
 'build_env' => ['MYSQL_URL' => '', 'DB_WRITE_HOST' => '127.0.0.1'],
 ```
 
-If the config is cached, run `php artisan config:clear`. Where Unix sockets work, `WARP_DB_TCP=0` is another way out.
+If the config is cached, run `php artisan config:clear`.
+
+`WARP_DB_TCP=0` is no general way out. On a Unix socket Warp does not check the target, so the build can migrate the very server or file that was just refused. It helps only when all of this is true:
+
+- Unix sockets work on the machine.
+- The error names Warp's own connection (`warp.db.connection`), and its `unix_socket` comes from `DB_SOCKET`.
+- What leads elsewhere is a MySQL host or port: the connection's own, or one in its `url`, `read`, `write` or `direct`. An entry with a `unix_socket` of its own still goes there.
+
+Do not use it when the default connection is another one, when an sqlite file was refused, or when the config is cached. `DB_SOCKET` does not steer the build there, and it would migrate that server or file.
 
 ### `cannot tell which server the snapshot build would use in TCP mode`
 
@@ -118,11 +126,12 @@ If the config is cached, run `php artisan config:clear`. Where Unix sockets work
 
 **Fix:** Fix the boot error shown; it would also stop `php artisan migrate` in that directory. If the file is missing, the application your `createClassicApplication()` returns has a base path that is no Laravel app, as a package's Testbench application can. Make its base path the root of a real Laravel app that contains `bootstrap/app.php`.
 
+<a id="no-tables"></a>
 ### `golden build database … has no tables` or `produced no schema directory`
 
-**Cause:** The build command migrated some other server, because the connection does not read the injected `DB_*` variables.
+**Cause:** The build command migrated some other server, because the connection does not read the injected `DB_*` variables, the app's default connection is another one, or the config is cached. On a Unix socket Warp finds this out only after the build, so look at what that server or file now holds.
 
-**Fix:** Wire `unix_socket`, `host` and `port` as in [Required host wiring](configuration.md#required-host-wiring).
+**Fix:** Wire `unix_socket`, `host` and `port` as in [Required host wiring](configuration.md#required-host-wiring), take `database.default` from `DB_CONNECTION`, and run `php artisan config:clear`.
 
 ### `mysqld not found`
 

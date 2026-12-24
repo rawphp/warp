@@ -14,12 +14,13 @@ use Symfony\Component\Console\Input\ArgvInput;
 /**
  * Finds out which server the snapshot build would migrate, before it does.
  *
- * On a Unix socket DB_SOCKET alone decides that. Over TCP the app's own config
- * does: a url, a read or write host, a hard-coded host or a cached config all beat
- * the DB_HOST and DB_PORT that Warp passes in, and lead `migrate --force` to a real
- * server. So a process with the build's environment and directory boots the app,
- * resolves the connection as Laravel would, and reports every address that is not
- * Warp's own; the file of an sqlite connection is one too. It reads config only; anything short of a clean report stops the build.
+ * TCP mode only; on a Unix socket nothing checks the target. Over TCP a url, a read
+ * or write host, a hard-coded host, a cached config or another default connection
+ * all beat the DB_HOST and DB_PORT that Warp passes in, and lead `migrate --force`
+ * to a real server. So a process with the build's environment and directory boots
+ * the app, resolves the connection as Laravel would, and reports every address that
+ * is not Warp's own; the file of an sqlite connection is one too. It reads config
+ * only; anything short of a clean report stops the build.
  *
  * @internal Package snapshot-DB plumbing; not host-facing.
  */

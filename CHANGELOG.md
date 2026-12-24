@@ -10,7 +10,7 @@
   checks that first: if a `url`, a `read` / `write` / `direct` entry, a hard-coded
   host, a cached config or another default connection leads the build to any
   other server or to an sqlite file, it stops with an error and migrates
-  nothing.
+  nothing. On a Unix socket there is still no such check.
 - **`WARP_DB_SLOTS_DIR`** — overrides `warp.db.slots_dir`.
 
 ### Fixed
@@ -28,6 +28,8 @@
   an error that names the pid and `WARP_DB_MYSQLD`. Later tests in the process
   fail at once with the same error instead of leaving one more `mysqld` each.
   When a snapshot build failed first, the error tells both.
+- **Failed snapshot builds no longer pile up on disk** — a build first deletes
+  what earlier builds of the same snapshot left behind.
 
 ## 0.8.0 - 2026-12-21
 

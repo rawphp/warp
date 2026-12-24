@@ -118,7 +118,9 @@ The throwaway `mysqld` has a `root` user without a password. In both modes any u
 <a id="build-target"></a>
 #### Build target
 
-On a Unix socket `DB_SOCKET` alone decides which server `migrate --force` reaches. In TCP mode the app's own config does, so before the build Warp runs a separate process with the build's environment and directory. It boots `bootstrap/app.php` under the test application's base path (`$app->basePath()`), reads the connection (and the one named by `--database`, or the app's default) and checks its host, port, `url`, `unix_socket`, and every `read`, `write` and `direct` entry. An sqlite connection is refused, because the build would migrate its file. It reads config and opens no connection of its own.
+On a Unix socket Warp does not check which server `migrate --force` reaches. `DB_SOCKET` leads it to Warp's `mysqld` only if the build uses a connection that takes its `unix_socket` from there. With another default connection, a `url` or `read` / `write` entry that names its own socket, an sqlite `url` or a cached config, the build migrates that server or file. Warp then fails with [`golden build database … has no tables` or `produced no schema directory`](troubleshooting.md#no-tables), but only after the build.
+
+In TCP mode a host or port anywhere in the app's config is enough to lead the build elsewhere, so before the build Warp runs a separate process with the build's environment and directory. It boots `bootstrap/app.php` under the test application's base path (`$app->basePath()`), reads the connection (and the one named by `--database`, or the app's default) and checks its host, port, `url`, `unix_socket`, and every `read`, `write` and `direct` entry. An sqlite connection is refused, because the build would migrate its file. It reads config and opens no connection of its own.
 
 If any of them leads anywhere but Warp's `mysqld`, or the app does not boot, the run stops with an error and nothing is migrated. See [the snapshot build would not run on Warp's own mysqld](troubleshooting.md#build-target).
 

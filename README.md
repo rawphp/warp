@@ -268,13 +268,14 @@ WARP_DB=1 WARP_DB_MYSQLD="$dir/bin/mysqld" ./vendor/bin/pest --parallel
 
 Copy it again after a MySQL upgrade.
 
-**The build only migrates Warp's own server.** On a unix socket `DB_SOCKET`
-decides where `migrate --force` goes. In TCP mode the app's config does, so Warp
-first boots the app as the build would and reads the connection. If a `url`, a
+**In TCP mode the build only migrates Warp's own server.** Warp first boots the
+app as the build would and reads the connection. If a `url`, a
 `read` / `write` / `direct` entry, a hard-coded host, a cached config or another
 default connection (an sqlite file included) leads anywhere but Warp's `mysqld`,
 the run stops with an error and nothing is migrated
-([what to do](docs/troubleshooting.md#build-target)).
+([what to do](docs/troubleshooting.md#build-target)). On a unix socket there is no
+such check: the build must use a connection that takes `unix_socket` from
+`DB_SOCKET`, or `migrate --force` changes whatever server or file it does use.
 
 The throwaway `mysqld` has a `root` user without a password. In both modes any
 user on the same machine can connect to it while the tests run, so keep real
