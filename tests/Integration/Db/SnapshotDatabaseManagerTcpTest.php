@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 use RawPHP\Warp\Db\SnapshotDatabaseManager;
 use RawPHP\Warp\Support\Dirs;
+use RawPHP\Warp\Tests\Fixtures\BuildApp;
 
 const WARP_MANAGER_TCP_VARS = ['WARP_DB_TCP', 'WARP_DB_RUNTIME_DIR', 'WARP_DB_SLOTS_DIR', 'WARP_DB_SNAPSHOT_DIR'];
 
@@ -26,8 +27,7 @@ beforeEach(function () {
 
     // The runtime and slots dirs are left at their defaults, inside this app.
     $this->tmp = sys_get_temp_dir().'/warp-mgr-tcp-'.bin2hex(random_bytes(4));
-    Dirs::ensure($this->tmp.'/database/migrations');
-    file_put_contents($this->tmp.'/database/migrations/001.sql', 'marks-v1');
+    BuildApp::write($this->tmp, name: 'warp_it');
     $this->originalBase = $this->app->basePath();
     $this->app->setBasePath($this->tmp);
 
@@ -45,14 +45,8 @@ beforeEach(function () {
         'password' => 'wrong',
     ]);
     config()->set('database.default', 'warp_it');
-    config()->set('warp.db', [
-        'max_servers' => 1,
-        'build_command' => [PHP_BINARY, '-r', implode('', [
-            '$p = new PDO("mysql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), "root", "");',
-            '$p->exec("CREATE TABLE marks (id INT PRIMARY KEY)");',
-            '$p->exec("INSERT INTO marks VALUES (1)");',
-        ])],
-    ]);
+    // The default build command: the app's own `artisan migrate --force`.
+    config()->set('warp.db', ['max_servers' => 1]);
 });
 
 afterEach(function () {
@@ -86,18 +80,31 @@ it('serves Laravel queries from a clone on loopback, recycles it, and keeps ever
             'socket' => '',
             'datadir' => $workerDir.'/datadir/',
         ])
-        ->and(DB::table('marks')->count())->toBe(1)
+        ->and(DB::table('migrations')->count())->toBe(1)
+        ->and(DB::table('marks')->count())->toBe(0)
         ->and(is_file($this->tmp.'/.warp/run/slots/slot-0.lock'))->toBeTrue()
         ->and(glob($this->tmp.'/.warp/run/warp-build-*.log'))->toHaveCount(1);
 
-    DB::table('marks')->insert(['id' => 2]);
+    DB::table('marks')->insert(['id' => 1]);
     SnapshotDatabaseManager::recycle($this->app);
 
     // The new server has a port of its own; the connection must have followed it.
     expect($served()['port'])->toBe(config('database.connections.warp_it.port'))
-        ->and(DB::table('marks')->count())->toBe(1);
+        ->and(DB::table('marks')->count())->toBe(0);
 
     DB::purge('warp_it');
     SnapshotDatabaseManager::shutdown();
     expect(glob($this->tmp.'/.warp/run/w*', GLOB_ONLYDIR))->toBe([]);
+});
+
+it('migrates nothing when the app would take the build to another server', function () {
+    // The app's own mysqld stand-in: it must not see so much as a connection.
+    $real = stream_socket_server('tcp://127.0.0.1:0');
+    $port = (int) substr(strrchr(stream_socket_get_name($real, false), ':'), 1);
+    BuildApp::write($this->tmp, BuildApp::WIRED."\n'url' => env('MYSQL_URL'),", "MYSQL_URL=mysql://root@127.0.0.1:{$port}/production", 'warp_it');
+
+    expect(fn () => SnapshotDatabaseManager::apply($this->app))
+        ->toThrow(RuntimeException::class, "'warp_it' goes to 127.0.0.1:{$port}")
+        ->and(@stream_socket_accept($real, 0))->toBeFalse()
+        ->and(glob($this->tmp.'/.warp/snapshots/*/datadir'))->toBe([]);
 });
