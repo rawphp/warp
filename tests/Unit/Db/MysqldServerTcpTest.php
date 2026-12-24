@@ -177,3 +177,75 @@ it('creates the database over TCP', function () {
         '--no-defaults', '--protocol=TCP', '--host=127.0.0.1', '--port='.$server->port(), '--user=root', 'create', 'app_test',
     ]);
 });
+
+describe('a mysqld that may not be signalled', function () {
+    // AppArmor confines /usr/sbin/mysqld: from inside a sandbox every kill() is refused.
+    beforeEach(function () {
+        $this->signals = [];
+        $this->refuse = function ($process, int $signal): bool {
+            $this->signals[] = $signal;
+            $this->unkillable = $process;
+
+            return false;
+        };
+        $this->start = function (): MysqldServer {
+            $server = MysqldServer::tcp(($this->fakeMysqld)(), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log, signal: $this->refuse);
+            $server->start();
+
+            return $server;
+        };
+    });
+
+    afterEach(function () {
+        if (isset($this->unkillable)) {
+            proc_terminate($this->unkillable, 9);
+            proc_close($this->unkillable);
+        }
+    });
+
+    it('is given up on at once, by pid and with the way out', function () {
+        $server = ($this->start)();
+        $started = microtime(true);
+        $message = '';
+
+        try {
+            $server->stop();
+        } catch (RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+
+        $pid = proc_get_status($this->unkillable)['pid'];
+
+        expect($message)->toContain('[warp] cannot stop mysqld (pid '.$pid.')')->toContain('WARP_DB_MYSQLD')
+            ->and(microtime(true) - $started)->toBeLessThan(5.0)
+            ->and($this->signals)->toBe([15, 9])
+            ->and($server->running())->toBeFalse();
+
+        $server->stop(); // nothing left to do, and nothing to wait for
+        expect($this->signals)->toBe([15, 9]);
+    });
+
+    it('does not hold up a command that ran out of time', function () {
+        file_put_contents($this->tmp.'/stuck', "#!/bin/sh\nexec sleep 949\n");
+        chmod($this->tmp.'/stuck', 0755);
+        $server = MysqldServer::tcp(new MysqlBinaries($this->tmp.'/stuck', '/a'), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log, signal: $this->refuse);
+        $started = microtime(true);
+
+        expect(fn () => $server->initialize(1))->toThrow(RuntimeException::class, 'WARP_DB_MYSQLD')
+            ->and(microtime(true) - $started)->toBeLessThan(6.0)
+            ->and($this->signals)->toBe([9]);
+    });
+});
+
+it('kills a mysqld that ignores SIGTERM and says it did not shut down cleanly', function () {
+    file_put_contents($this->tmp.'/deaf', "#!/bin/sh\ntrap '' TERM\necho up > {$this->tmp}/up\nwhile :; do sleep 0.1; done\n");
+    chmod($this->tmp.'/deaf', 0755);
+    $server = ($this->tcpServer)(new MysqlBinaries($this->tmp.'/deaf', '/a'));
+    (fn () => $this->spawn())->call($server);
+    while (! is_file($this->tmp.'/up')) {
+        usleep(10_000);
+    }
+
+    expect(fn () => $server->stop(1))->toThrow(RuntimeException::class, '[warp] mysqld refused to shut down cleanly')
+        ->and($server->running())->toBeFalse();
+});
