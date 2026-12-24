@@ -61,6 +61,22 @@ it('detects what this machine allows', function () {
     expect(($this->resolve)()->tcp)->toBe($server === false);
 });
 
+it('takes a refused socket() for a machine without Unix sockets', function () {
+    // Out of file descriptors, socket() itself fails, as it does in a sandbox that closes AF_UNIX.
+    $probe = proc_open(['sh', '-c', 'ulimit -n 32 && exec "$0" "$@"', PHP_BINARY, '-r', <<<'PHP'
+        require $argv[1];
+        $works = (new ReflectionMethod(RawPHP\Warp\Db\SnapshotConfig::class, 'unixSocketsWork'))->getClosure();
+        $before = $works();
+        while (($handle = @fopen('/dev/null', 'r')) !== false) { $handles[] = $handle; }
+        echo json_encode([$before, $works()]);
+        PHP, '--', dirname(__DIR__, 3).'/vendor/autoload.php'], [1 => ['pipe', 'w']], $pipes);
+    $answers = json_decode((string) stream_get_contents($pipes[1]));
+    proc_close($probe);
+
+    // The first answer is this machine's own; the second must be "no" on every machine.
+    expect($answers)->toBe([! ($this->resolve)()->tcp, false]);
+});
+
 it('keeps the runtime dir and slots inside the app in TCP mode', function () {
     $config = ($this->resolve)(false);
 
