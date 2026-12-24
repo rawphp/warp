@@ -19,7 +19,8 @@ final class SnapshotBuildRunner
     /**
      * Spawn $config->buildCommand in $config->appBasePath with connection
      * env pointed at $socket / $database, or in TCP mode at $port on 127.0.0.1.
-     * Throws on spawn or non-zero exit.
+     * Throws on spawn or non-zero exit, and in TCP mode before the spawn when the
+     * app's config leads anywhere but that port ({@see BuildTargetCheck}).
      */
     public static function run(SnapshotConfig $config, string $socket, string $database, ?int $port = null): void
     {
@@ -43,8 +44,29 @@ final class SnapshotBuildRunner
             ] : []),
         ], $config->buildEnv);
 
-        $command = $config->buildCommand;
+        if ($config->tcp) {
+            // The exit code adds nothing: only a clean report passes.
+            self::spawn(BuildTargetCheck::command($config, (int) $port), $config, $env, $log);
+            BuildTargetCheck::verify((string) file_get_contents($log), (int) $port);
+        }
 
+        $exit = self::spawn($config->buildCommand, $config, $env, $log);
+
+        if ($exit !== 0) {
+            throw new RuntimeException(
+                "[warp] snapshot build command exited {$exit}:\n".substr((string) file_get_contents($log), -2000),
+            );
+        }
+    }
+
+    /**
+     * Run $command to its end in the app, with its output in $log.
+     *
+     * @param  list<string>  $command
+     * @param  array<string, string>  $env
+     */
+    private static function spawn(array $command, SnapshotConfig $config, array $env, string $log): int
+    {
         if ($config->tcp) {
             // proc_open drops variables with an empty value, and the app's .env would
             // then fill them in: a DB_URL from there leads the build to a real server.
@@ -62,12 +84,6 @@ final class SnapshotBuildRunner
             throw new RuntimeException('[warp] failed to spawn the snapshot build command');
         }
 
-        $exit = proc_close($process);
-
-        if ($exit !== 0) {
-            throw new RuntimeException(
-                "[warp] snapshot build command exited {$exit}:\n".substr((string) file_get_contents($log), -2000),
-            );
-        }
+        return proc_close($process);
     }
 }
