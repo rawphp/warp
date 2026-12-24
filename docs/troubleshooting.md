@@ -7,7 +7,7 @@ Symptom-first fixes for install, warm mode, hermeticity, snapshot DB, and timing
 1. Confirm the trait is on the base TestCase and cold boot lives in `createClassicApplication()` only.
 2. Confirm whether `WARP_MODE` / `WARP_DB` / `WARP_TIMINGS` are set in the failing command (`1`, `on`, or `true`).
 3. Re-run the same filter **without** `WARP_MODE` — classic vs warm splits many bugs immediately.
-4. For DB issues, confirm driver is `mysql` and `unix_socket` => `env('DB_SOCKET', '')` on the test connection.
+4. For DB issues, confirm driver is `mysql` and `unix_socket` => `env('DB_SOCKET', '')` on the test connection (in [TCP mode](configuration.md#tcp-mode), `host` and `port` from `DB_HOST` and `DB_PORT`).
 5. For shard/CI issues, confirm the same Warp version and the same timings artifact on every node; run `warp merge` after recording.
 
 ## Symptoms
@@ -73,6 +73,18 @@ Symptom-first fixes for install, warm mode, hermeticity, snapshot DB, and timing
 ```
 
 on the connection Warp rewires. Do not hardcode a host socket path for that connection during snapshot runs.
+
+### `mysqld` does not start inside a sandbox
+
+**Cause:** The sandbox blocks Unix sockets, or `/tmp` is read-only. Warp switches to [TCP mode](configuration.md#tcp-mode) by itself in the first case, unless `WARP_DB_TCP=0` or a configured `runtime_dir` / `slots_dir` points at a closed directory. It does not detect the second case alone.
+
+**Fix:** Set `WARP_DB_TCP=1`, and unset the configured directories or point `WARP_DB_RUNTIME_DIR` and `WARP_DB_SLOTS_DIR` at writable ones.
+
+### `golden build database … has no tables` or `produced no schema directory`
+
+**Cause:** The build command migrated some other server, because the connection does not read the injected `DB_*` variables.
+
+**Fix:** Wire `unix_socket`, `host` and `port` as in [Required host wiring](configuration.md#required-host-wiring).
 
 ### `mysqld not found`
 

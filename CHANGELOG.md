@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **`WARP_DB_TCP`** — `1` runs every throwaway mysqld on `127.0.0.1` with a
+  free port and no Unix socket, `0` forces the socket. The build command then
+  gets `DB_HOST` and `DB_PORT`, so the test connection must read them.
+- **`WARP_DB_SLOTS_DIR`** — overrides `warp.db.slots_dir`.
+
+### Fixed
+
+- **`WARP_DB=1` in sandboxes without Unix sockets** — with `WARP_DB_TCP`
+  unset, Warp uses TCP mode where creating a Unix socket fails (Claude Code's
+  Linux sandbox, for one). There the runtime directory defaults to
+  `.warp/run` in the app and the slots to a folder inside it, so nothing needs
+  a writable `/tmp`. Everywhere else the flags, paths and defaults are those
+  of 0.8.0.
+
 ## 0.8.0 - 2026-12-21
 
 ### Added

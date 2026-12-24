@@ -201,7 +201,9 @@ it('needs isolation', function () {
 instant copy-on-write clone of a **golden datadir** — a fully migrated MySQL data
 directory built once per schema change and cached under `.warp/snapshots/` (add
 `.warp/` to your app's `.gitignore`). Each worker gets its own throwaway `mysqld`
-on a private unix socket, so parallel workers can't collide by construction.
+on a private unix socket, so parallel workers can't collide by construction. Where
+unix sockets are blocked, each gets a loopback port of its own instead (see
+[TCP mode](#tcp-mode)).
 
 ```bash
 # Warm workers + snapshot DB:
@@ -217,21 +219,40 @@ the golden snapshot just makes its migrate step a no-op.
 `DB_CONNECTION`, `DB_SOCKET`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD`
 injected into its env, pointed at the golden build `mysqld`. Other parent
 `DB_*` values (for example `DB_HOST` / `DB_PORT`) are inherited unless
-overridden in `warp.db.build_env`. Your test connection config must read the
-socket from that env var:
+overridden in `warp.db.build_env`. In [TCP mode](#tcp-mode) `DB_HOST` and
+`DB_PORT` are injected too, and `DB_SOCKET`, `DB_URL` and `DATABASE_URL` are
+empty. Your test connection config must read these env vars:
 
 ```php
 // config/database.php — the connection named by config('warp.db.connection')
 'mysql' => [
     // ...
+    'host' => env('DB_HOST', '127.0.0.1'), // TCP mode, with the port
+    'port' => env('DB_PORT', '3306'),
     'unix_socket' => env('DB_SOCKET', ''),
 ],
 ```
 
-Without it, the build subprocess falls back to whatever socket your driver
+Without `unix_socket`, the build subprocess falls back to whatever socket your driver
 defaults to instead of the per-worker one warp provisioned — this can silently
 target the wrong database in a single process, and fails outright
 (`SQLSTATE[HY000] [2002] No such file or directory`) under `--parallel`.
+
+<a id="tcp-mode"></a>
+**TCP mode:** some sandboxes (Claude Code's on Linux, for one) let no program
+create a unix socket and keep `/tmp` read-only. Warp notices the first and runs
+every `mysqld` on `127.0.0.1` with a free port of its own and no unix socket.
+Its runtime files then default to `.warp/run` inside the app, which git ignores
+with the rest of `.warp/`. Two environment variables control this:
+
+| Variable | Effect |
+|----------|--------|
+| `WARP_DB_TCP` | `1` = always TCP, `0` = always the unix socket. Unset: TCP only when creating a unix socket fails |
+| `WARP_DB_SLOTS_DIR` | Overrides `warp.db.slots_dir`, in both modes. In TCP mode the slots default to a folder in the runtime dir, so `max_servers` counts per checkout; point every checkout at one directory to share the budget |
+
+The throwaway `mysqld` has a `root` user without a password. On a unix socket
+the file's directory guards it; in TCP mode any user or program on the same
+machine can connect while the tests run.
 
 Optional config, all under `config('warp.db')`:
 
@@ -243,10 +264,10 @@ Optional config, all under `config('warp.db')`:
 | `build_command` | `php artisan migrate --force` | Command that builds the schema (swap in `--seed` for a fixture universe) |
 | `build_env` | `[]` | Extra env for the build command (wins over the injected `DB_*` vars) |
 | `snapshot_dir` | `.warp/snapshots` | Golden snapshot cache (env: `WARP_DB_SNAPSHOT_DIR`) |
-| `runtime_dir` | `/tmp/warp-db` | Clone + socket dir — keep it short, sockets live here (env: `WARP_DB_RUNTIME_DIR`) |
+| `runtime_dir` | `/tmp/warp-db`; `.warp/run` in TCP mode | Clone + socket dir — keep it short, sockets live here (env: `WARP_DB_RUNTIME_DIR`) |
 | `mysqld` | auto-discovered | Path to `mysqld` (env: `WARP_DB_MYSQLD`) |
 | `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine; extra workers wait for a slot. `0` = no limit; the default is also no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count (env: `WARP_DB_MAX_SERVERS`) |
-| `slots_dir` | `/tmp/warp-db-slots` | Lock files for `max_servers`; every checkout must share it |
+| `slots_dir` | `/tmp/warp-db-slots`; `slots` in the runtime dir in TCP mode | Lock files for `max_servers`; every checkout must share it for the limit to hold across the machine (env: `WARP_DB_SLOTS_DIR`) |
 
 Tests that must **commit** (DDL, multi-connection assertions) can call
 `$this->warpRecycleDatabase()` for a fresh committed state via a sub-second
