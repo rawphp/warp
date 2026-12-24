@@ -102,6 +102,8 @@ it('migrates nothing when the app would take the build to another server', funct
     $real = stream_socket_server('tcp://127.0.0.1:0');
     $port = (int) substr(strrchr(stream_socket_get_name($real, false), ':'), 1);
     BuildApp::write($this->tmp, BuildApp::WIRED."\n'url' => env('MYSQL_URL'),", "MYSQL_URL=mysql://root@127.0.0.1:{$port}/production", 'warp_it');
+    // The stand-in never answers: a migrate that did reach it has to give up, not hang the suite.
+    config()->set('warp.db.build_command', [PHP_BINARY, '-d', 'mysqlnd.net_read_timeout=3', 'artisan', 'migrate', '--force']);
 
     expect(fn () => SnapshotDatabaseManager::apply($this->app))
         ->toThrow(RuntimeException::class, "'warp_it' goes to 127.0.0.1:{$port}")
