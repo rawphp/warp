@@ -21,6 +21,23 @@ beforeEach(function () {
 
         return $signal === 28;
     });
+    /** The staging dirs there are once a build of $key gets to its migration, which fails. */
+    $this->stagingSeenByBuild = function (SnapshotStore $store, string $key): array {
+        $seen = null;
+        $failure = new LogicException('the migration failed');
+
+        try {
+            (new GoldenSnapshotBuilder($this->binaries, $store, tcp: true))->build($key, 'app_test', function () use (&$seen, $failure): void {
+                $seen = glob($this->tmp.'/snapshots/*.staging-*');
+
+                throw $failure;
+            });
+        } catch (LogicException $e) {
+            expect($e)->toBe($failure);
+        }
+
+        return $seen;
+    };
 });
 
 afterEach(function () {
@@ -62,35 +79,47 @@ it('reports a failed build together with the mysqld it left running', function (
         ->and($thrown->getPrevious())->toBe($failure);
 })->with(['and cleans up' => false, 'and cannot clean up' => true]);
 
-it('deletes what earlier failed builds of the same snapshot left behind, before it builds', function (bool $stuck) {
+it('deletes what earlier failed builds of any snapshot left behind, before it builds', function (bool $stuck) {
     $store = new SnapshotStore($this->tmp.'/snapshots');
     $key = str_repeat('a', 64);
-    $others = str_repeat('b', 64);
     // Named after the process that built them, which is never this one.
-    $left = [$store->path($key).'.staging-1', $store->path($key).'.staging-2'];
-    $kept = $store->path($others).'.staging-1';
-    foreach ([...$left, $kept] as $dir) {
+    $left = [
+        $store->path($key).'.staging-1',
+        $store->path($key).'.staging-2',
+        // A corrected migration changes the key, so nothing may ever build this one again.
+        $store->path(str_repeat('b', 64)).'.staging-1',
+        $store->path(str_repeat('c', 64)).'.staging-1',
+    ];
+    foreach ($left as $dir) {
         Dirs::ensure($dir.'/datadir');
         file_put_contents($dir.'/datadir/ibdata1', 'x');
     }
-    if ($stuck) {
-        // Its mysqld still runs and writes there: no reason to refuse this build.
-        Dirs::installTestBeforeFsOp(static fn (string $op, string $path) => str_starts_with($path, $left[0])
-            ? throw new RuntimeException('directory not empty')
-            : null);
-    }
-    $seen = null;
-    $build = function () use (&$seen, $store, $key): void {
-        (new GoldenSnapshotBuilder($this->binaries, $store, tcp: true))->build($key, 'app_test', function () use (&$seen): void {
-            $seen = glob($this->tmp.'/snapshots/*.staging-*');
+    $undeletable = $stuck ? [$left[0], $left[2]] : [];
+    // Their mysqld still runs and writes there: no reason to refuse this build.
+    Dirs::installTestBeforeFsOp(static fn (string $op, string $path) => array_filter($undeletable, static fn (string $dir): bool => str_starts_with($path, $dir)) === []
+        ? null
+        : throw new RuntimeException('directory not empty'));
 
-            throw new LogicException('the migration failed');
-        });
-    };
+    expect(($this->stagingSeenByBuild)($store, $key))->toEqualCanonicalizing([...$undeletable, $store->stagingPath($key)]);
+})->with(['all of them' => false, 'but those that cannot be deleted' => true]);
 
-    expect($build)->toThrow(LogicException::class, 'the migration failed')
-        ->and($seen)->toEqualCanonicalizing([...($stuck ? [$left[0]] : []), $store->stagingPath($key), $kept]);
-})->with(['all of them' => false, 'but one that cannot be deleted' => true]);
+it('leaves another snapshot alone while it is being built', function (bool $pruned) {
+    $store = new SnapshotStore($this->tmp.'/snapshots');
+    [$key, $other] = [str_repeat('a', 64), str_repeat('b', 64)];
+    Dirs::ensure($store->datadir($other));
+
+    $store->withLock($other, function () use ($store, $key, $other, $pruned): void {
+        if ($pruned) {
+            // The build got the lock while another worker was pruning the old snapshot.
+            $store->prune(keep: 0);
+        }
+        Dirs::ensure($store->stagingPath($other).'/datadir');
+
+        expect(($this->stagingSeenByBuild)($store, $key))->toEqualCanonicalizing([$store->stagingPath($key), $store->stagingPath($other)]);
+    });
+
+    expect(($this->stagingSeenByBuild)($store, $key))->toBe([$store->stagingPath($key)]);
+})->with(['as usual' => false, 'since its old snapshot was pruned' => true]);
 
 it('reports a worker whose start broke off together with the mysqld it left running', function () {
     Dirs::ensure($this->tmp.'/golden');

@@ -49,6 +49,28 @@ final class FileLock
     }
 
     /**
+     * Run $callback under an exclusive flock, or not at all when another holder
+     * has it or the lock file cannot be opened. Never waits.
+     */
+    public static function withLockIfFree(string $lockFile, Closure $callback): void
+    {
+        [$handle] = self::openExclusive($lockFile);
+
+        if ($handle === false) {
+            return;
+        }
+
+        try {
+            if (flock($handle, LOCK_EX | LOCK_NB)) {
+                $callback();
+            }
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    /**
      * @return array{0: resource|false, 1: string|null}
      */
     private static function openExclusive(string $lockFile): array

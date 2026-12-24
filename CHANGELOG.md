@@ -29,7 +29,8 @@
   fail at once with the same error instead of leaving one more `mysqld` each.
   When a snapshot build failed first, the error tells both.
 - **Failed snapshot builds no longer pile up on disk** — a build first deletes
-  what earlier builds of the same snapshot left behind.
+  what earlier builds left behind, also those of another version of the schema.
+  It leaves alone a snapshot that another process is building at that moment.
 
 ## 0.8.0 - 2026-12-21
 

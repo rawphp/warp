@@ -45,20 +45,25 @@ final class SnapshotStore
     }
 
     /**
-     * Delete what dead builds of $key left behind. Only under {@see withLock()},
-     * which says that no other build of the key is alive.
+     * Delete what dead builds of any snapshot left behind, except where another
+     * process is building that snapshot now. Only under {@see withLock()} for $key,
+     * which says that no other build of $key is alive.
      */
     public function deleteLeftoverStaging(string $key): void
     {
-        $prefix = basename($this->path($key)).'.staging-';
-
         foreach (scandir($this->root) ?: [] as $name) {
-            if (! str_starts_with($name, $prefix)) {
+            $snapshot = strstr($name, '.staging-', true);
+
+            if ($snapshot === false) {
                 continue;
             }
 
+            $delete = fn () => Dirs::delete($this->root.'/'.$name);
+
             try {
-                Dirs::delete($this->root.'/'.$name);
+                $snapshot === basename($this->path($key))
+                    ? $delete()
+                    : FileLock::withLockIfFree($this->root.'/'.$snapshot.'.lock', $delete);
             } catch (RuntimeException) {
                 // A mysqld that could not be stopped may still write there. This build
                 // does not need the directory, and the next one tries again.
@@ -85,8 +90,9 @@ final class SnapshotStore
         usort($dirs, static fn (string $a, string $b): int => filemtime($b) <=> filemtime($a));
 
         foreach (array_slice($dirs, $keep) as $dir) {
+            // Its lock file stays: a build may hold it already, and with the file gone
+            // another build would lock a new one and take the first for dead.
             Dirs::delete($dir);
-            @unlink($dir.'.lock');
         }
     }
 }

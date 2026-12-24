@@ -55,7 +55,7 @@ final class GoldenSnapshotBuilder
                 try {
                     Dirs::delete($staging);
                 } catch (Throwable) {
-                    // The next build of this key deletes it, whichever process that is; $e is what to report.
+                    // The next build of any snapshot deletes it, whichever process that is; $e is what to report.
                 }
                 self::removeSocket($socket);
 
