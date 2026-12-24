@@ -162,8 +162,9 @@ describe('a mysqld that may not be signalled', function () {
     beforeEach(function () {
         $this->signals = [];
         $this->delivered = [];
+        $this->unkillable = [];
         MysqldServer::installTestSignal(function ($process, int $signal): bool {
-            $this->unkillable = $process;
+            $this->unkillable[(int) $process] = $process;
             if (in_array($signal, $this->delivered, true)) {
                 return true;
             }
@@ -181,9 +182,9 @@ describe('a mysqld that may not be signalled', function () {
 
     afterEach(function () {
         MysqldServer::installTestSignal(null);
-        if (isset($this->unkillable)) {
-            proc_terminate($this->unkillable, 9);
-            proc_close($this->unkillable);
+        foreach ($this->unkillable as $process) {
+            proc_terminate($process, 9);
+            proc_close($process);
         }
     });
 
@@ -193,7 +194,7 @@ describe('a mysqld that may not be signalled', function () {
 
         expect(fn () => $use($server))->toThrow(function (UnstoppableMysqld $e) {
             expect($e->getMessage())
-                ->toMatch('~^\[warp\] cannot stop \S*(mysqld|stuck) \(pid '.proc_get_status($this->unkillable)['pid'].'\)~')
+                ->toMatch('~^\[warp\] cannot stop \S*(mysqld|stuck) \(pid '.proc_get_status(end($this->unkillable))['pid'].'\)~')
                 ->toContain('WARP_DB_MYSQLD');
         })
             ->and(microtime(true) - $started)->toBeLessThan(5.0)
@@ -210,7 +211,7 @@ describe('a mysqld that may not be signalled', function () {
         chmod($this->tmp.'/stuck', 0755);
         $server = ($this->tcpServer)(new MysqlBinaries($this->tmp.'/stuck', '/a'), [($this->freePort)()]);
         MysqldServer::installTestSignal(function ($process): bool {
-            $this->unkillable = $process;
+            $this->unkillable[(int) $process] = $process;
 
             return ! is_file($this->tmp.'/up');
         });
@@ -252,7 +253,7 @@ describe('a mysqld that may not be signalled', function () {
             $message = $e->getMessage();
         }
 
-        $pid = proc_get_status($this->unkillable)['pid'];
+        $pid = proc_get_status(end($this->unkillable))['pid'];
 
         expect($message)->toContain('[warp] cannot stop mysqld (pid '.$pid.')')->toContain('WARP_DB_MYSQLD')
             ->and(microtime(true) - $started)->toBeLessThan(5.0)
