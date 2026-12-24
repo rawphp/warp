@@ -250,9 +250,34 @@ with the rest of `.warp/`. Two environment variables control this:
 | `WARP_DB_TCP` | `1` = always TCP, `0` = always the unix socket. Unset: TCP only when creating a unix socket fails |
 | `WARP_DB_SLOTS_DIR` | Overrides `warp.db.slots_dir`, in both modes. In TCP mode the slots default to a folder in the runtime dir, so `max_servers` counts per checkout; point every checkout at one directory to share the budget |
 
-The throwaway `mysqld` has a `root` user without a password. On a unix socket
-the file's directory guards it; in TCP mode any user or program on the same
-machine can connect while the tests run.
+**Where AppArmor confines `/usr/sbin/mysqld`** (Ubuntu's MySQL package installs
+such a profile), TCP mode alone is not enough inside Claude Code's sandbox:
+AppArmor refuses every signal Warp sends to `mysqld`, so Warp cannot stop it and
+the run fails. Point `WARP_DB_MYSQLD` at a copy outside `/usr/sbin`, with its
+plugins and messages beside it. Once per checkout, from the app's root:
+
+```bash
+dir="$PWD/.warp/mysql"
+mkdir -p "$dir/bin" "$dir/lib/mysql" "$dir/share"
+cp /usr/sbin/mysqld "$dir/bin/"
+cp -r /usr/lib/mysql/plugin "$dir/lib/mysql/"
+cp -r /usr/share/mysql "$dir/share/"
+
+WARP_DB=1 WARP_DB_MYSQLD="$dir/bin/mysqld" ./vendor/bin/pest --parallel
+```
+
+Copy it again after a MySQL upgrade.
+
+**The build only migrates Warp's own server.** On a unix socket `DB_SOCKET`
+decides where `migrate --force` goes. In TCP mode the app's config does, so Warp
+first boots the app as the build would and reads the connection. If a `url`, a
+`read` / `write` entry, a hard-coded host or a cached config leads anywhere but
+Warp's `mysqld`, the run stops with an error and nothing is migrated
+([what to do](docs/troubleshooting.md#build-target)).
+
+The throwaway `mysqld` has a `root` user without a password. In both modes any
+user on the same machine can connect to it while the tests run, so keep real
+data out of it.
 
 Optional config, all under `config('warp.db')`:
 
@@ -266,7 +291,7 @@ Optional config, all under `config('warp.db')`:
 | `snapshot_dir` | `.warp/snapshots` | Golden snapshot cache (env: `WARP_DB_SNAPSHOT_DIR`) |
 | `runtime_dir` | `/tmp/warp-db`; `.warp/run` in TCP mode | Clone + socket dir — keep it short, sockets live here (env: `WARP_DB_RUNTIME_DIR`) |
 | `mysqld` | auto-discovered | Path to `mysqld` (env: `WARP_DB_MYSQLD`) |
-| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine; extra workers wait for a slot. `0` = no limit; the default is also no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count (env: `WARP_DB_MAX_SERVERS`) |
+| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine (per checkout in TCP mode unless `WARP_DB_SLOTS_DIR` is shared); extra workers wait for a slot. `0` = no limit; the default is also no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count (env: `WARP_DB_MAX_SERVERS`) |
 | `slots_dir` | `/tmp/warp-db-slots`; `slots` in the runtime dir in TCP mode | Lock files for `max_servers`; every checkout must share it for the limit to hold across the machine (env: `WARP_DB_SLOTS_DIR`) |
 
 Tests that must **commit** (DDL, multi-connection assertions) can call

@@ -6,17 +6,25 @@
 
 - **`WARP_DB_TCP`** — `1` runs every throwaway mysqld on `127.0.0.1` with a
   free port and no Unix socket, `0` forces the socket. The build command then
-  gets `DB_HOST` and `DB_PORT`, so the test connection must read them.
+  gets `DB_HOST` and `DB_PORT`, so the test connection must read them. Warp
+  checks that first: if a `url`, a `read` / `write` entry, a hard-coded host or a
+  cached config leads the build to any other server, it stops with an error and
+  migrates nothing.
 - **`WARP_DB_SLOTS_DIR`** — overrides `warp.db.slots_dir`.
 
 ### Fixed
 
 - **`WARP_DB=1` in sandboxes without Unix sockets** — with `WARP_DB_TCP`
   unset, Warp uses TCP mode where creating a Unix socket fails (Claude Code's
-  Linux sandbox, for one). There the runtime directory defaults to
-  `.warp/run` in the app and the slots to a folder inside it, so nothing needs
-  a writable `/tmp`. Everywhere else the flags, paths and defaults are those
-  of 0.8.0.
+  Linux sandbox, for one). Where AppArmor confines `/usr/sbin/mysqld`, as on
+  Ubuntu, such a sandbox also needs `WARP_DB_MYSQLD` to point at a copy of
+  `mysqld` outside `/usr/sbin` (see `docs/troubleshooting.md`). In TCP mode the
+  runtime directory defaults to `.warp/run` in the app and the slots to a folder
+  inside it, so nothing needs a writable `/tmp`. Everywhere else the flags,
+  paths and defaults are those of 0.8.0.
+- **A `mysqld` that cannot be signalled no longer hangs the run** — Warp waited
+  forever for it to exit. It now stops with an error that names the pid and
+  `WARP_DB_MYSQLD`.
 
 ## 0.8.0 - 2026-12-21
 

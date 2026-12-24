@@ -78,7 +78,45 @@ on the connection Warp rewires. Do not hardcode a host socket path for that conn
 
 **Cause:** The sandbox blocks Unix sockets, or `/tmp` is read-only. Warp switches to [TCP mode](configuration.md#tcp-mode) by itself in the first case, unless `WARP_DB_TCP=0` or a configured `runtime_dir` / `slots_dir` points at a closed directory. It does not detect the second case alone.
 
-**Fix:** Set `WARP_DB_TCP=1`, and unset the configured directories or point `WARP_DB_RUNTIME_DIR` and `WARP_DB_SLOTS_DIR` at writable ones.
+**Fix:** Set `WARP_DB_TCP=1`, and unset the configured directories or point `WARP_DB_RUNTIME_DIR` and `WARP_DB_SLOTS_DIR` at writable ones. Where AppArmor confines `/usr/sbin/mysqld`, `WARP_DB_MYSQLD` must also point at a copy: see the next entry.
+
+<a id="mysqld-copy"></a>
+### `cannot stop … it is still running after SIGKILL` (`mysqld` cannot be stopped inside a sandbox)
+
+**Cause:** AppArmor confines `/usr/sbin/mysqld` (Ubuntu's MySQL package installs `/etc/apparmor.d/usr.sbin.mysqld`), and that profile takes signals only from unconfined programs. A sandbox such as Claude Code's on Linux is itself confined, so every signal Warp sends is refused. `mysqld` may also never finish creating its data directory; then this error comes after Warp's two-minute limit.
+
+**Fix:** The profile goes by path, so run a copy from outside `/usr/sbin`. `mysqld` looks for its plugins and messages relative to its own `bin` directory, so copy those too. Once per checkout, from the app's root (paths of the Debian and Ubuntu packages, about 75 MB):
+
+```bash
+dir="$PWD/.warp/mysql"
+mkdir -p "$dir/bin" "$dir/lib/mysql" "$dir/share"
+cp /usr/sbin/mysqld "$dir/bin/"
+cp -r /usr/lib/mysql/plugin "$dir/lib/mysql/"
+cp -r /usr/share/mysql "$dir/share/"
+
+WARP_DB=1 WARP_DB_MYSQLD="$dir/bin/mysqld" ./vendor/bin/pest --parallel
+```
+
+Copy it again after a MySQL upgrade. The error names the pid of the `mysqld` that is still running; stop it from outside the sandbox if it outlives it.
+
+<a id="build-target"></a>
+### `the snapshot build would not run on Warp's own mysqld`
+
+**Cause:** In TCP mode the connection's `url`, a `read` / `write` / `direct` entry, a hard-coded `host` or `port`, or a cached config leads to another server. The error names the connection and the address. Warp stopped before the build, so nothing was migrated there.
+
+**Fix:** Take every host and port from `DB_HOST` and `DB_PORT`, and any `url` from `DB_URL`. If the config uses other variables, set them in `warp.db.build_env`:
+
+```php
+'build_env' => ['MYSQL_URL' => '', 'DB_WRITE_HOST' => '127.0.0.1'],
+```
+
+If the config is cached, run `php artisan config:clear`. Where Unix sockets work, `WARP_DB_TCP=0` is another way out.
+
+### `cannot tell which server the snapshot build would use in TCP mode`
+
+**Cause:** Before a TCP build Warp boots `bootstrap/app.php` from the current directory to read the connection. That file is missing, or the app failed or exited while it booted. The error ends with what the app printed.
+
+**Fix:** Run the tests from the app's root, and fix the boot error shown. The same error would stop `php artisan migrate`.
 
 ### `golden build database … has no tables` or `produced no schema directory`
 

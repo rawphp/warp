@@ -79,11 +79,11 @@ Read in `SnapshotConfig::fromApplication`. The package does not ship a Laravel s
 | `database` | that connection’s `database` | Schema name baked into the snapshot |
 | `hash_paths` | `{base}/database/migrations`, `{base}/database/seeders` | Paths whose contents key the golden snapshot |
 | `build_command` | `[PHP_BINARY, 'artisan', 'migrate', '--force']` | Command that builds schema (array form in config) |
-| `build_env` | `[]` | Extra env for the build; wins over injected `DB_*` |
+| `build_env` | `[]` | Extra env for the build; wins over injected `DB_*`. In TCP mode it cannot take the build to another server ([build target](#build-target)) |
 | `snapshot_dir` | `.warp/snapshots` under app base | Golden cache (overridable by `WARP_DB_SNAPSHOT_DIR`) |
 | `runtime_dir` | `/tmp/warp-db`; `.warp/run` under app base in TCP mode | Clones and sockets (overridable by `WARP_DB_RUNTIME_DIR`) |
 | `mysqld` | auto-discovered | `mysqld` binary (overridable by `WARP_DB_MYSQLD`) |
-| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine (overridable by `WARP_DB_MAX_SERVERS`; `0` = no limit). The default is no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count |
+| `max_servers` | one per CPU core | Worker mysqlds allowed at once across the machine, or per checkout in TCP mode unless `WARP_DB_SLOTS_DIR` is shared (overridable by `WARP_DB_MAX_SERVERS`; `0` = no limit). The default is no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count |
 | `slots_dir` | `/tmp/warp-db-slots`; `slots` in the runtime dir in TCP mode | Lock files behind `max_servers` (overridable by `WARP_DB_SLOTS_DIR`). Checkouts that share the directory share the budget |
 
 ### Required host wiring
@@ -111,7 +111,18 @@ Some sandboxes let no program create a Unix socket and keep `/tmp` read-only. Wh
 - Runtime files, the build log and the slot files default to `{app}/.warp/run`. It is ignored by git with the rest of `.warp/`. `mysqld` keeps its temp files in its own worker directory.
 - `max_servers` counts per checkout, because each checkout has its own slots directory. Set `WARP_DB_SLOTS_DIR` to one shared directory for a machine-wide limit.
 
-The throwaway `mysqld` has a `root` user without a password. On a Unix socket the file's directory guards it; in TCP mode any user or program on the same machine can connect while the tests run.
+Where AppArmor confines `/usr/sbin/mysqld`, a sandboxed Warp also needs `WARP_DB_MYSQLD` to point at a copy of `mysqld` outside `/usr/sbin`: see [`mysqld` cannot be stopped inside a sandbox](troubleshooting.md#mysqld-copy).
+
+The throwaway `mysqld` has a `root` user without a password. In both modes any user on the same machine can connect to it while the tests run: `mysqld` lets every user connect to its socket file, and with the usual umask the directories around it are open too. Keep real data out of it.
+
+<a id="build-target"></a>
+#### Build target
+
+On a Unix socket `DB_SOCKET` alone decides which server `migrate --force` reaches. In TCP mode the app's own config does, so before the build Warp runs a separate process with the build's environment and directory. It boots `bootstrap/app.php`, reads the connection (and the one named by `--database`, or the app's default) and checks its host, port, `url`, `unix_socket`, and every `read`, `write` and `direct` entry. It reads config and opens no connection of its own.
+
+If any of them leads anywhere but Warp's `mysqld`, or the app does not boot, the run stops with an error and nothing is migrated. See [the snapshot build would not run on Warp's own mysqld](troubleshooting.md#build-target).
+
+The check covers the connection's config. A migration or a build command that connects to some other server by itself is not covered, in either mode.
 
 ## Timing extension (PHPUnit)
 

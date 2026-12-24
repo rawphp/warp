@@ -37,7 +37,7 @@ Truthy values for mode flags: `1`, `on`, `true` (see `WarpMode` in source).
 | `WARP_DB_SLOTS_DIR` | Lock files behind `WARP_DB_MAX_SERVERS` (default `/tmp/warp-db-slots`, or `slots` in the runtime directory in TCP mode) |
 | `WARP_DB_TCP` | `1` = each `mysqld` on a loopback port, `0` = on a Unix socket; unset picks the port only where a Unix socket cannot be created ([TCP mode](configuration.md#tcp-mode)) |
 | `WARP_DB_MYSQLD` | Path to `mysqld` if not on `PATH` |
-| `WARP_DB_MAX_SERVERS` | Worker mysqlds allowed at once across the machine (default one per CPU core, or no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count; `0` = no limit). Workers over it wait |
+| `WARP_DB_MAX_SERVERS` | Worker mysqlds allowed at once across the machine, or per checkout in TCP mode unless `WARP_DB_SLOTS_DIR` is shared (default one per CPU core, or no limit if `fidry/cpu-core-counter` (installed with Pest's parallel runner) is missing or can't count; `0` = no limit). Workers over it wait |
 | `WARP_STRICT_ROOT` | Any non-empty value other than `0`: hard-fail `warp shard` on timings root mismatch even when relative keys still match |
 
 Diagnostic (development): `WARP_TRACE_BASE_RESOLVE`, `WARP_SENTINEL_BASE_INSTANCES` — optional probes in the warm factory; not required for normal use.
