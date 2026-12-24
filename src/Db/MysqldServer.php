@@ -4,22 +4,40 @@ declare(strict_types=1);
 
 namespace RawPHP\Warp\Db;
 
+use Closure;
 use RawPHP\Warp\Support\Dirs;
 use RuntimeException;
 
 /**
- * @internal Throwaway mysqld process control; not a host-facing API.
+ * Throwaway mysqld process control, on a private Unix socket (the constructor)
+ * or, where those are closed, on a loopback TCP port of its own ({@see tcp()}).
+ *
+ * @internal Not a host-facing API.
  */
 final class MysqldServer
 {
+    /** Ports tried before a TCP start gives up: each loss is a rare race, so ten in a row is not one. */
+    private const PORT_ATTEMPTS = 10;
+
     /** @var resource|null */
     private $process = null;
 
+    private ?int $port = null;
+
+    /** Size of the error log when the current mysqld was spawned; it is appended to across starts. */
+    private int $logOffset = 0;
+
+    /**
+     * @param  string|null  $tmpdir  set only in TCP mode, by {@see tcp()}
+     * @param  (Closure(): int)|null  $pickPort
+     */
     public function __construct(
         private readonly MysqlBinaries $binaries,
         private readonly string $datadir,
         private readonly string $socket,
         private readonly string $errorLog,
+        private readonly ?string $tmpdir = null,
+        private readonly ?Closure $pickPort = null,
     ) {
         // macOS caps sun_path at 104 bytes; fail loudly here, not deep inside mysqld.
         if (strlen($this->socket) > 100) {
@@ -29,9 +47,32 @@ final class MysqldServer
         }
     }
 
+    /**
+     * A server on 127.0.0.1 with no Unix socket. mysqld gets $tmpdir because it
+     * stats its temp directory at start, and aborts when TMPDIR (or /tmp) is closed.
+     *
+     * @param  (Closure(): int)|null  $pickPort  test seam; null picks a free port
+     */
+    public static function tcp(
+        MysqlBinaries $binaries,
+        string $datadir,
+        string $tmpdir,
+        string $errorLog,
+        ?Closure $pickPort = null,
+    ): self {
+        return new self($binaries, $datadir, '', $errorLog, $tmpdir, $pickPort ?? self::freePort(...));
+    }
+
+    /** Path of the Unix socket; empty in TCP mode. */
     public function socket(): string
     {
         return $this->socket;
+    }
+
+    /** Port on 127.0.0.1, chosen by {@see start()}; null in socket mode. */
+    public function port(): ?int
+    {
+        return $this->port;
     }
 
     /** Create a virgin datadir with root@localhost and no password. */
@@ -39,10 +80,45 @@ final class MysqldServer
     {
         Dirs::ensure(dirname($this->datadir));
 
+        if ($this->tmpdir !== null) {
+            Dirs::ensure($this->tmpdir);
+        }
+
         self::runToCompletion($this->initializeFlags(), $timeoutSeconds, $this->errorLog);
     }
 
     public function start(int $timeoutSeconds = 60): void
+    {
+        if ($this->tmpdir === null) {
+            $this->spawn();
+            $this->waitUntilReady($timeoutSeconds);
+
+            return;
+        }
+
+        Dirs::ensure($this->tmpdir);
+
+        // Nothing can reserve a port for mysqld, so another process may take the
+        // picked one before mysqld binds it. mysqld then exits and says so.
+        for ($attempt = 1; ; $attempt++) {
+            $this->port = ($this->pickPort)();
+            clearstatcache(true, $this->errorLog);
+            $this->logOffset = (int) @filesize($this->errorLog);
+            $this->spawn();
+
+            try {
+                $this->waitUntilReady($timeoutSeconds);
+
+                return;
+            } catch (RuntimeException $e) {
+                if ($attempt === self::PORT_ATTEMPTS || ! str_contains($this->logSinceSpawn(), 'Bind on TCP/IP port')) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    private function spawn(): void
     {
         $this->process = proc_open($this->flags(), [
             0 => ['file', '/dev/null', 'r'],
@@ -53,8 +129,6 @@ final class MysqldServer
         if ($this->process === false) {
             throw new RuntimeException('[warp] failed to spawn mysqld');
         }
-
-        $this->waitUntilReady($timeoutSeconds);
     }
 
     public function running(): bool
@@ -67,7 +141,9 @@ final class MysqldServer
         self::runToCompletion([
             $this->binaries->mysqladmin,
             '--no-defaults',
-            '--socket='.$this->socket,
+            ...($this->tmpdir === null
+                ? ['--socket='.$this->socket]
+                : ['--protocol=TCP', '--host=127.0.0.1', '--port='.$this->port]),
             '--user=root',
             'create',
             $name,
@@ -111,6 +187,7 @@ final class MysqldServer
             '--datadir='.$this->datadir,
             '--log-error='.$this->errorLog,
             '--innodb-use-native-aio=OFF',          // initialize starts InnoDB too: same AIO context grab as a worker start
+            ...($this->tmpdir === null ? [] : ['--tmpdir='.$this->tmpdir]),
         ];
     }
 
@@ -124,7 +201,9 @@ final class MysqldServer
             '--socket='.$this->socket,
             '--pid-file='.$this->datadir.'/warp-mysqld.pid',
             '--log-error='.$this->errorLog,
-            '--skip-networking',                    // unix socket only — no port juggling
+            ...($this->tmpdir === null
+                ? ['--skip-networking']             // unix socket only — no port juggling
+                : ['--bind-address=127.0.0.1', '--port='.$this->port, '--tmpdir='.$this->tmpdir]),
             '--mysqlx=OFF',                         // no second (X plugin) socket
             '--skip-log-bin',                       // throwaway data: durability off
             '--sync_binlog=0',
@@ -157,12 +236,7 @@ final class MysqldServer
                 throw new RuntimeException('[warp] mysqld exited during startup — see '.$this->errorLog);
             }
 
-            // mysqld creates the socket only once it accepts connections.
-            $probe = @stream_socket_client('unix://'.$this->socket, $errno, $error, 1);
-
-            if ($probe !== false) {
-                fclose($probe);
-
+            if ($this->acceptsConnections()) {
                 return;
             }
 
@@ -172,6 +246,48 @@ final class MysqldServer
         $this->stop();
 
         throw new RuntimeException('[warp] mysqld not ready within '.$timeoutSeconds.'s — see '.$this->errorLog);
+    }
+
+    private function acceptsConnections(): bool
+    {
+        // On TCP an answer proves nothing by itself: until our mysqld finds the port
+        // taken, the one answering is whoever took it. Only our own log can tell.
+        if ($this->tmpdir !== null
+            && preg_match('/ready for connections\b.*\bport: '.$this->port.'\b/', $this->logSinceSpawn()) !== 1) {
+            return false;
+        }
+
+        // mysqld creates the socket only once it accepts connections.
+        $address = $this->tmpdir === null ? 'unix://'.$this->socket : 'tcp://127.0.0.1:'.$this->port;
+        $probe = @stream_socket_client($address, $errno, $error, 1);
+
+        if ($probe === false) {
+            return false;
+        }
+
+        fclose($probe);
+
+        return true;
+    }
+
+    private function logSinceSpawn(): string
+    {
+        return (string) @file_get_contents($this->errorLog, offset: $this->logOffset);
+    }
+
+    /** A port free right now: the kernel picks one for a listener we close again. */
+    private static function freePort(): int
+    {
+        $listener = @stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+
+        if ($listener === false) {
+            throw new RuntimeException('[warp] cannot open a TCP port on 127.0.0.1: '.$error);
+        }
+
+        $name = (string) stream_socket_get_name($listener, false);
+        fclose($listener);
+
+        return (int) substr($name, strrpos($name, ':') + 1);
     }
 
     /** @param list<string> $command */
