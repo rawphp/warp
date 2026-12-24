@@ -2,8 +2,10 @@
 
 declare(strict_types=1);
 
+use RawPHP\Warp\Db\MysqldServer;
 use RawPHP\Warp\Db\SnapshotDatabaseManager;
 use RawPHP\Warp\Db\SnapshotKey;
+use RawPHP\Warp\Db\UnstoppableMysqld;
 use RawPHP\Warp\Support\Dirs;
 use RawPHP\Warp\Tests\Fixtures\FakeMysqld;
 
@@ -33,12 +35,29 @@ beforeEach(function () {
         'max_servers' => 1,
     ]);
 
+    /** Refuse every signal, as AppArmor does to a sandbox. */
+    $this->unkillable = [];
+    $this->refuseSignals = fn () => MysqldServer::installTestSignal(function ($process): bool {
+        $this->unkillable[(int) $process] = $process;
+
+        return false;
+    });
+    $this->applyAgain = fn () => SnapshotDatabaseManager::apply($this->app);
+    $this->serversStarted = fn (): int => count(file($this->tmp.'/started'));
+
     $key = SnapshotKey::compute([], $binaries->version(), 'app_test', ['/nonexistent/build']);
     Dirs::ensure($this->tmp.'/snapshots/'.substr($key, 0, 16).'/datadir');
 });
 
 afterEach(function () {
+    MysqldServer::installTestSignal(null);
     SnapshotDatabaseManager::shutdown();
+    // A failure to stop a mysqld lasts for the process, and so would outlive this test.
+    (fn () => self::$unstoppable = null)->bindTo(null, SnapshotDatabaseManager::class)();
+    foreach ($this->unkillable ?? [] as $process) {
+        proc_terminate($process, 9);
+        proc_close($process);
+    }
     foreach ($this->savedEnv ?? [] as $var => $value) {
         putenv($value === false ? $var : $var.'='.$value);
     }
@@ -69,4 +88,64 @@ it('leaves the tests no way to another server when the snapshot already exists',
         'password' => '',
     ])
         ->and(config('database.connections.app.port'))->toBeInt()->not->toBe(3306);
+});
+
+it('starts no second mysqld after one it could not stop', function (Closure $fail) {
+    $first = null;
+
+    try {
+        $fail->call($this);
+    } catch (Throwable $first) {
+    }
+
+    expect($first)->toBeInstanceOf(UnstoppableMysqld::class)
+        ->and(SnapshotDatabaseManager::provisioned())->toBeFalse()
+        // Every later test in this process calls apply() too, and fails in the same words.
+        ->and($this->applyAgain)->toThrow(UnstoppableMysqld::class, $first->getMessage())
+        ->and($this->applyAgain)->toThrow(UnstoppableMysqld::class, $first->getMessage())
+        ->and(($this->serversStarted)())->toBe(1);
+})->with([
+    'at its start' => [function () {
+        // Refused from the moment the fake is up: before exec, signals still get through.
+        MysqldServer::installTestSignal(function ($process): bool {
+            $this->unkillable[(int) $process] = $process;
+
+            return ! is_file($this->tmp.'/started');
+        });
+        ($this->applyAgain)();
+    }],
+    'on a recycle' => [function () {
+        ($this->applyAgain)();
+        ($this->refuseSignals)();
+        SnapshotDatabaseManager::recycle($this->app);
+    }],
+    'at the shutdown' => [function () {
+        ($this->applyAgain)();
+        ($this->refuseSignals)();
+        SnapshotDatabaseManager::shutdown();
+    }],
+    'at a shutdown that cannot clean up either' => [function () {
+        ($this->applyAgain)();
+        ($this->refuseSignals)();
+        Dirs::installTestBeforeFsOp(static fn () => throw new RuntimeException('directory not empty'));
+
+        try {
+            SnapshotDatabaseManager::shutdown();
+        } finally {
+            Dirs::installTestBeforeFsOp(null);
+        }
+    }],
+]);
+
+it('still starts a new mysqld after a failure that left none behind', function () {
+    ($this->applyAgain)();
+    $datadir = glob($this->tmp.'/snapshots/*/datadir')[0];
+    rename($datadir, $datadir.'-gone');
+    expect(fn () => SnapshotDatabaseManager::recycle($this->app))->toThrow(RuntimeException::class, 'clone source missing');
+    rename($datadir.'-gone', $datadir);
+
+    ($this->applyAgain)();
+
+    expect(($this->serversStarted)())->toBe(2)
+        ->and(SnapshotDatabaseManager::provisioned())->toBeTrue();
 });

@@ -81,9 +81,9 @@ on the connection Warp rewires. Do not hardcode a host socket path for that conn
 **Fix:** Set `WARP_DB_TCP=1`, and unset the configured directories or point `WARP_DB_RUNTIME_DIR` and `WARP_DB_SLOTS_DIR` at writable ones. Where AppArmor confines `/usr/sbin/mysqld`, `WARP_DB_MYSQLD` must also point at a copy: see the next entry.
 
 <a id="mysqld-copy"></a>
-### `cannot stop … it is still running after SIGKILL` (`mysqld` cannot be stopped inside a sandbox)
+### `cannot stop … it refuses signals` or `… still running after SIGKILL` (`mysqld` in a sandbox)
 
-**Cause:** AppArmor confines `/usr/sbin/mysqld` (Ubuntu's MySQL package installs `/etc/apparmor.d/usr.sbin.mysqld`), and that profile takes signals only from unconfined programs. A sandbox such as Claude Code's on Linux is itself confined, so every signal Warp sends is refused. `mysqld` may also never finish creating its data directory; then this error comes after Warp's two-minute limit.
+**Cause:** AppArmor confines `/usr/sbin/mysqld` (Ubuntu's MySQL package installs `/etc/apparmor.d/usr.sbin.mysqld`), and that profile takes signals only from unconfined programs. A sandbox such as Claude Code's on Linux is itself confined, so every signal Warp sends is refused. Warp finds out while `mysqld` starts. Every later test in that process then fails with the same error, without starting another `mysqld`.
 
 **Fix:** The profile goes by path, so run a copy from outside `/usr/sbin`. `mysqld` looks for its plugins and messages relative to its own `bin` directory, so copy those too. Once per checkout, from the app's root (paths of the Debian and Ubuntu packages, about 75 MB):
 

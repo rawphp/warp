@@ -7,6 +7,7 @@ namespace RawPHP\Warp\Db;
 use Closure;
 use RawPHP\Warp\Support\Dirs;
 use RuntimeException;
+use Throwable;
 
 /**
  * Throwaway mysqld process control, on a private Unix socket (the constructor)
@@ -21,6 +22,12 @@ final class MysqldServer
 
     /** How long a process gets to disappear after a SIGKILL that was delivered. */
     private const KILL_SETTLE_SECONDS = 10;
+
+    /**
+     * SIGWINCH, ignored by a process that does not ask for it. Signal 0 would not
+     * do: AppArmor lets it through to a process it refuses every real signal to.
+     */
+    private const HARMLESS_SIGNAL = 28;
 
     /** @var resource|null */
     private $process = null;
@@ -127,7 +134,7 @@ final class MysqldServer
 
                 return;
             } catch (RuntimeException $e) {
-                if ($attempt === self::PORT_ATTEMPTS || ! str_contains($this->logSinceSpawn(), 'Bind on TCP/IP port')) {
+                if ($e instanceof UnstoppableMysqld || $attempt === self::PORT_ATTEMPTS || ! str_contains($this->logSinceSpawn(), 'Bind on TCP/IP port')) {
                     throw $e;
                 }
             }
@@ -198,6 +205,23 @@ final class MysqldServer
     }
 
     /**
+     * Stop mysqld because of $failure, and return what to throw: $failure itself,
+     * or, when mysqld could not be stopped, an exception that tells both.
+     */
+    public function stopAfter(Throwable $failure): Throwable
+    {
+        try {
+            $this->stop();
+        } catch (UnstoppableMysqld $e) {
+            return $e->after($failure);
+        } catch (Throwable) {
+            // It is gone, only not cleanly: of no interest after a failure.
+        }
+
+        return $failure;
+    }
+
+    /**
      * SIGKILL, for a process that did not end by itself. Throws when it survives
      * that too: proc_close() would then wait for it for ever, so it is not called.
      *
@@ -208,13 +232,30 @@ final class MysqldServer
         $sent = self::signal($process, 9);
 
         if (! self::exited($process, $sent ? self::KILL_SETTLE_SECONDS : 0)) {
-            throw new RuntimeException(
-                "[warp] cannot stop {$name} (pid ".proc_get_status($process)['pid'].'): it is still running after SIGKILL. '
-                .'Inside a sandbox AppArmor can refuse every signal to /usr/sbin/mysqld; if so, point WARP_DB_MYSQLD at a copy of mysqld outside /usr/sbin.',
-            );
+            throw UnstoppableMysqld::process($name, proc_get_status($process)['pid'], 'it is still running after SIGKILL');
         }
 
         proc_close($process);
+    }
+
+    /**
+     * Find out while a process starts that it could not be stopped later. Ask on
+     * every poll: AppArmor confines it from its exec on, not from the fork.
+     *
+     * @param  resource  $process
+     */
+    private static function mustTakeSignals($process, string $name): void
+    {
+        if (self::signal($process, self::HARMLESS_SIGNAL)) {
+            return;
+        }
+
+        $status = proc_get_status($process);
+
+        // One that has ended takes no signals either.
+        if ($status['running']) {
+            throw UnstoppableMysqld::process($name, $status['pid'], 'it refuses signals');
+        }
     }
 
     /**
@@ -231,14 +272,19 @@ final class MysqldServer
      * Wait up to $timeoutSeconds for $process to end; with 0, look once.
      *
      * @param  resource  $process
+     * @param  string|null  $starting  its name, when it was only just started: see {@see mustTakeSignals()}
      */
-    private static function exited($process, int $timeoutSeconds): bool
+    private static function exited($process, int $timeoutSeconds, ?string $starting = null): bool
     {
         $deadline = microtime(true) + $timeoutSeconds;
 
         while (proc_get_status($process)['running']) {
             if (microtime(true) >= $deadline) {
                 return false;
+            }
+
+            if ($starting !== null) {
+                self::mustTakeSignals($process, $starting);
             }
 
             usleep(50_000);
@@ -313,6 +359,14 @@ final class MysqldServer
                 throw new RuntimeException('[warp] mysqld exited during startup — see '.$this->errorLog);
             }
 
+            try {
+                self::mustTakeSignals($this->process, 'mysqld');
+            } catch (UnstoppableMysqld $e) {
+                $this->process = null; // nothing more can be done with it
+
+                throw $e;
+            }
+
             if ($this->acceptsConnections()) {
                 return;
             }
@@ -320,9 +374,9 @@ final class MysqldServer
             usleep(50_000);
         }
 
-        $this->stop();
-
-        throw new RuntimeException('[warp] mysqld not ready within '.$timeoutSeconds.'s — see '.$this->errorLog);
+        throw $this->stopAfter(
+            new RuntimeException('[warp] mysqld not ready within '.$timeoutSeconds.'s — see '.$this->errorLog),
+        );
     }
 
     private function acceptsConnections(): bool
@@ -380,7 +434,7 @@ final class MysqldServer
             throw new RuntimeException('[warp] failed to run '.$command[0]);
         }
 
-        if (! self::exited($process, $timeoutSeconds)) {
+        if (! self::exited($process, $timeoutSeconds, $command[0])) {
             $this->kill($process, $command[0]);
 
             throw new RuntimeException('[warp] timed out: '.implode(' ', $command).' — see '.$this->errorLog);

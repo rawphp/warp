@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use RawPHP\Warp\Db\MysqlBinaries;
 use RawPHP\Warp\Db\MysqldServer;
+use RawPHP\Warp\Db\UnstoppableMysqld;
 use RawPHP\Warp\Support\Dirs;
 use RawPHP\Warp\Tests\Fixtures\FakeMysqld;
 
@@ -157,15 +158,25 @@ it('creates the database over TCP', function () {
 });
 
 describe('a mysqld that may not be signalled', function () {
-    // AppArmor confines /usr/sbin/mysqld: from inside a sandbox every kill() is refused.
+    // AppArmor confines /usr/sbin/mysqld: from inside a sandbox every signal is refused.
     beforeEach(function () {
         $this->signals = [];
+        $this->delivered = [];
         MysqldServer::installTestSignal(function ($process, int $signal): bool {
-            $this->signals[] = $signal;
             $this->unkillable = $process;
+            if (in_array($signal, $this->delivered, true)) {
+                return true;
+            }
+            $this->signals[] = $signal;
 
             return false;
         });
+        $this->stuck = function (): MysqldServer {
+            file_put_contents($this->tmp.'/stuck', "#!/bin/sh\nexec sleep 949\n");
+            chmod($this->tmp.'/stuck', 0755);
+
+            return MysqldServer::tcp(new MysqlBinaries($this->tmp.'/stuck', '/a'), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log);
+        };
     });
 
     afterEach(function () {
@@ -176,7 +187,60 @@ describe('a mysqld that may not be signalled', function () {
         }
     });
 
+    it('is found out while it starts, not when it is time to stop it', function (Closure $use) {
+        $server = ($this->stuck)();
+        $started = microtime(true);
+
+        expect(fn () => $use($server))->toThrow(function (UnstoppableMysqld $e) {
+            expect($e->getMessage())
+                ->toMatch('~^\[warp\] cannot stop \S*(mysqld|stuck) \(pid '.proc_get_status($this->unkillable)['pid'].'\)~')
+                ->toContain('WARP_DB_MYSQLD');
+        })
+            ->and(microtime(true) - $started)->toBeLessThan(5.0)
+            // Harmless: a mysqld that does take signals gets this one too.
+            ->and($this->signals)->toBe([28])
+            ->and($server->running())->toBeFalse();
+    })->with([
+        'initialize' => [static fn (MysqldServer $server) => $server->initialize()],
+        'start' => [static fn (MysqldServer $server) => $server->start()],
+    ]);
+
+    it('is not retried on another port', function () {
+        file_put_contents($this->tmp.'/stuck', "#!/bin/sh\necho 'Bind on TCP/IP port: Address already in use'\necho up > {$this->tmp}/up\nexec sleep 949\n");
+        chmod($this->tmp.'/stuck', 0755);
+        $server = ($this->tcpServer)(new MysqlBinaries($this->tmp.'/stuck', '/a'), [($this->freePort)()]);
+        MysqldServer::installTestSignal(function ($process): bool {
+            $this->unkillable = $process;
+
+            return ! is_file($this->tmp.'/up');
+        });
+
+        expect(fn () => $server->start())->toThrow(UnstoppableMysqld::class)
+            ->and($this->picked)->toHaveCount(1);
+    });
+
+    it('is named beside the failure it was to be stopped after', function () {
+        $this->delivered = [28];
+        $server = MysqldServer::tcp(($this->fakeMysqld)(), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log);
+        $server->start();
+        $failure = new LogicException('the migration failed');
+
+        $thrown = $server->stopAfter($failure);
+
+        expect($thrown)->toBeInstanceOf(UnstoppableMysqld::class)
+            ->and($thrown->getMessage())->toStartWith("the migration failed\n[warp] cannot stop mysqld (pid ")->toContain('WARP_DB_MYSQLD')
+            ->and($thrown->getPrevious())->toBe($failure);
+    });
+
+    it('does not hide that it was never ready', function () {
+        $this->delivered = [28];
+
+        expect(fn () => ($this->stuck)()->start(1))
+            ->toThrow(UnstoppableMysqld::class, "[warp] mysqld not ready within 1s — see {$this->log}\n[warp] cannot stop mysqld (pid ");
+    });
+
     it('is given up on at once, by pid and with the way out', function () {
+        $this->delivered = [28]; // so that it starts
         $server = MysqldServer::tcp(($this->fakeMysqld)(), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log);
         $server->start();
         $started = microtime(true);
@@ -200,15 +264,23 @@ describe('a mysqld that may not be signalled', function () {
     });
 
     it('does not hold up a command that ran out of time', function () {
-        file_put_contents($this->tmp.'/stuck', "#!/bin/sh\nexec sleep 949\n");
-        chmod($this->tmp.'/stuck', 0755);
-        $server = MysqldServer::tcp(new MysqlBinaries($this->tmp.'/stuck', '/a'), $this->tmp.'/datadir', $this->tmp.'/tmp', $this->log);
+        $this->delivered = [28];
+        $server = ($this->stuck)();
         $started = microtime(true);
 
         expect(fn () => $server->initialize(1))->toThrow(RuntimeException::class, 'WARP_DB_MYSQLD')
             ->and(microtime(true) - $started)->toBeLessThan(6.0)
             ->and($this->signals)->toBe([9]);
     });
+});
+
+it('hands back the failure alone when mysqld could be stopped after it', function () {
+    $server = ($this->tcpServer)(($this->fakeMysqld)());
+    $server->start();
+    $failure = new LogicException('the migration failed');
+
+    expect($server->stopAfter($failure))->toBe($failure)
+        ->and($server->running())->toBeFalse();
 });
 
 it('kills a mysqld that ignores SIGTERM and says it did not shut down cleanly', function () {

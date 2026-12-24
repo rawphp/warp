@@ -18,6 +18,9 @@ final class SnapshotDatabaseManager
 {
     private static ?self $instance = null;
 
+    /** Set once this process could not stop a mysqld: every later {@see apply()} would leave one more behind. */
+    private static ?UnstoppableMysqld $unstoppable = null;
+
     private function __construct(
         private readonly SnapshotConfig $config,
         private WorkerRuntime $worker,
@@ -26,7 +29,16 @@ final class SnapshotDatabaseManager
     /** Provision once per process, then point $app's connection at the clone. */
     public static function apply(Application $app): void
     {
-        self::$instance ??= self::boot($app);
+        if (self::$unstoppable !== null) {
+            throw self::$unstoppable;
+        }
+
+        try {
+            self::$instance ??= self::boot($app);
+        } catch (\Throwable $e) {
+            throw self::remember($e);
+        }
+
         self::$instance->applyConnectionConfig($app);
     }
 
@@ -60,7 +72,7 @@ final class SnapshotDatabaseManager
 
             self::$instance = null;
 
-            throw $e;
+            throw self::remember($e);
         }
 
         $self->applyConnectionConfig($app);
@@ -74,9 +86,20 @@ final class SnapshotDatabaseManager
 
         try {
             self::$instance->worker->shutdown();
+        } catch (\Throwable $e) {
+            throw self::remember($e);
         } finally {
             self::$instance = null;
         }
+    }
+
+    /**
+     * What to throw for $e. A mysqld that cannot be stopped comes first, also when
+     * the clean-up after it failed too, as it can under a mysqld that keeps running.
+     */
+    private static function remember(\Throwable $e): \Throwable
+    {
+        return (self::$unstoppable = UnstoppableMysqld::behind($e)) ?? $e;
     }
 
     private static function boot(Application $app): self
