@@ -115,6 +115,25 @@ it('refuses to build when the default connection is another one, on another serv
         ->and(is_file($this->out))->toBeFalse();
 });
 
+it('refuses to build when the default connection is a sqlite file, unless --database picks Warp\'s', function () {
+    // `migrate --force` would run on the developer's own file.
+    BuildApp::write($this->tmp, default: "'sqlite'");
+
+    expect(fn () => ($this->build)(true))->toThrow(function (RuntimeException $e) {
+        // The app sees its own path resolved, with no symlink in it.
+        expect($e->getMessage())->toMatch("~'sqlite' goes to /\\S*/".basename($this->tmp).'/database/real\.sqlite\.~');
+    })
+        ->and(is_file($this->out))->toBeFalse()
+        ->and(($this->build)(true, [], null, ['--database=mysql']))->toHaveKey('DB_PORT', '33099');
+});
+
+it('refuses to build when Warp\'s connection is a sqlite file in the build\'s process', function () {
+    BuildApp::write($this->tmp, "'driver' => 'sqlite', 'database' => null,");
+
+    expect(fn () => ($this->build)(true))->toThrow(RuntimeException::class, "'mysql' goes to (no file)")
+        ->and(is_file($this->out))->toBeFalse();
+});
+
 it('follows --database and --env on the build command, as artisan does', function () {
     file_put_contents($this->tmp.'/.env.other', "MYSQL_URL=mysql://env.example/app\n");
     BuildApp::write($this->tmp, BuildApp::WIRED."\n'url' => env('MYSQL_URL'),");

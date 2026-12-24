@@ -19,7 +19,7 @@ use Symfony\Component\Console\Input\ArgvInput;
  * the DB_HOST and DB_PORT that Warp passes in, and lead `migrate --force` to a real
  * server. So a process with the build's environment and directory boots the app,
  * resolves the connection as Laravel would, and reports every address that is not
- * Warp's own. It reads config only; anything short of a clean report stops the build.
+ * Warp's own; the file of an sqlite connection is one too. It reads config only; anything short of a clean report stops the build.
  *
  * @internal Package snapshot-DB plumbing; not host-facing.
  */
@@ -63,9 +63,9 @@ final class BuildTargetCheck
         throw new RuntimeException(
             "[warp] the snapshot build would not run on Warp's own mysqld (127.0.0.1:{$port}): connection "
             .implode(', ', $strangers).'. Nothing was migrated. In TCP mode every host and port of the connection must '
-            .'come from DB_HOST and DB_PORT, and any url from DB_URL. Set the variable that leads elsewhere in '
-            ."warp.db.build_env ('' for a url, '127.0.0.1' for a host), and run `php artisan config:clear` if the "
-            .'config is cached.',
+            .'come from DB_HOST and DB_PORT, any url from DB_URL, and the default connection from DB_CONNECTION. Set the '
+            ."variable that leads elsewhere in warp.db.build_env ('' for a url, '127.0.0.1' for a host), and run "
+            .'`php artisan config:clear` if the config is cached.',
         );
     }
 
@@ -90,7 +90,10 @@ final class BuildTargetCheck
             $settings = (new ConfigurationUrlParser)->parseConfiguration((array) $config->get("database.connections.{$name}"));
 
             if (($settings['driver'] ?? null) === 'sqlite') {
-                continue; // a file, not a server
+                // No server at all, but `migrate --force` would run on that file just the same.
+                $strangers[] = "'{$name}' goes to ".($settings['database'] ?? '(no file)');
+
+                continue;
             }
 
             foreach (self::strangers($settings, $port) as $role => $address) {

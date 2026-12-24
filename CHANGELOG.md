@@ -7,9 +7,10 @@
 - **`WARP_DB_TCP`** — `1` runs every throwaway mysqld on `127.0.0.1` with a
   free port and no Unix socket, `0` forces the socket. The build command then
   gets `DB_HOST` and `DB_PORT`, so the test connection must read them. Warp
-  checks that first: if a `url`, a `read` / `write` entry, a hard-coded host or a
-  cached config leads the build to any other server, it stops with an error and
-  migrates nothing.
+  checks that first: if a `url`, a `read` / `write` / `direct` entry, a hard-coded
+  host, a cached config or another default connection leads the build to any
+  other server or to an sqlite file, it stops with an error and migrates
+  nothing.
 - **`WARP_DB_SLOTS_DIR`** — overrides `warp.db.slots_dir`.
 
 ### Fixed

@@ -60,6 +60,7 @@ final class BuildApp
             {$connection}
                 ],
                 'elsewhere' => ['driver' => 'mysql', 'host' => 'default.example', 'port' => 3306, 'database' => 'app'],
+                'sqlite' => ['driver' => 'sqlite', 'database' => dirname(__DIR__).'/database/real.sqlite'],
             ], 'migrations' => ['table' => 'migrations']];
             PHP);
         file_put_contents($dir.'/database/migrations/2026_01_01_000000_create_marks.php', <<<'PHP'

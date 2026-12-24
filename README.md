@@ -271,8 +271,9 @@ Copy it again after a MySQL upgrade.
 **The build only migrates Warp's own server.** On a unix socket `DB_SOCKET`
 decides where `migrate --force` goes. In TCP mode the app's config does, so Warp
 first boots the app as the build would and reads the connection. If a `url`, a
-`read` / `write` entry, a hard-coded host or a cached config leads anywhere but
-Warp's `mysqld`, the run stops with an error and nothing is migrated
+`read` / `write` / `direct` entry, a hard-coded host, a cached config or another
+default connection (an sqlite file included) leads anywhere but Warp's `mysqld`,
+the run stops with an error and nothing is migrated
 ([what to do](docs/troubleshooting.md#build-target)).
 
 The throwaway `mysqld` has a `root` user without a password. In both modes any
