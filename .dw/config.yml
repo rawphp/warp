@@ -9,5 +9,12 @@ factory:
     - composer validate --strict
     - ./vendor/bin/pint --test
     - ./vendor/bin/pest
+  # Job names in .github/workflows. The merge queue needs each one to pass, so a rename changes both.
+  required_checks:
+    - "tests (8.4)"
+    - "tests (8.5)"
+    - "tests (8.6)"
+    - "tests (PHPUnit 11)"
+    - "tests (PHPUnit 12)"
   limits: { minutes: 600, gate_retries: 2 }
   autonomy: pr

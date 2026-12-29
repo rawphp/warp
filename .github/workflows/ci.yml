@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      # The merge queue's candidates. Every required check runs on them.
+      - 'foundry-queue/**'
   pull_request:
 
 jobs:
