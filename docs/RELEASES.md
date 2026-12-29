@@ -125,7 +125,7 @@ Full Pest is the default ship gate. Skipping is exceptional:
 | --- | --- | --- |
 | **`ci.yml`** | `pull_request` + `push` to **`main`** and `foundry-queue/**` (the merge queue's candidates) | PHP 8.4 + 8.5 + 8.6: composer validate, install, pint `--test`, pest. Plus two PHP 8.4 lanes that move the toolchain to PHPUnit 11 (Pest 3) and PHPUnit 12 (Pest 4) and run pest. **No publish.** |
 
-Remote CI is active on every PR and push to main. **Tagging assumes a green CI** on the main tip you are shipping.
+Remote CI is active on every PR, push to main and merge queue candidate (`foundry-queue/**`). **Tagging assumes a green CI** on the main tip you are shipping.
 
 ## Packagist
 
